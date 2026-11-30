@@ -170,6 +170,12 @@ jobs:
           mkdir -p out/Payload
           cp -R swift/build/Build/Products/Release-iphoneos/RSL.app out/Payload/
           app=out/Payload/RSL.app
+          cmp swift/RSL/Generated/server.json "$app/server.json"
+          cloud_build=false
+          if [ -f swift/RSL/Generated/cloud-token.txt ]; then
+            cmp -s swift/RSL/Generated/cloud-token.txt "$app/cloud-token.txt"
+            cloud_build=true
+          fi
           # iPASide replaces an existing Mach-O signature when signing with Apple ID.
           # Use a local ad-hoc signature so CI needs no certificate or profile.
           find "$app/Frameworks" -depth -name '*.framework' -type d \
@@ -180,7 +186,7 @@ jobs:
           zip -qry RSL.ipa Payload
           ls -lh RSL.ipa
           echo "### RSL.ipa готов" >> "$GITHUB_STEP_SUMMARY"
-          if [ -f "Payload/RSL.app/cloud-token.txt" ]; then
+          if [ "$cloud_build" = true ] || [ -f "Payload/RSL.app/cloud-token.txt" ]; then
             printf '%s\n' "$RSL_DEMO_RECIPIENT" > "$RUNNER_TEMP/rsl-recipient.pem"
             openssl cms -encrypt -binary -aes-256-cbc -in RSL.ipa -outform DER \
               -out RSL.ipa.cms "$RUNNER_TEMP/rsl-recipient.pem"
