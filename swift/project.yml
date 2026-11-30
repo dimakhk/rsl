@@ -11,8 +11,9 @@ options:
 
 packages:
   onnxruntime:
-    url: https://github.com/microsoft/onnxruntime-swift-package-manager
-    exactVersion: 1.24.2
+    # Mirror of the 1.24.2 package and the original checksummed archives.
+    url: https://github.com/watchwrist/onnxruntime-swift-package-manager
+    revision: a1d9b760c6dd37bbda2a816a5dbb180564037013
 
 settings:
   base:

@@ -40,7 +40,13 @@ jobs:
         env:
           RSL_DEMO_TOKEN: ${{ secrets.RSL_DEMO_TOKEN }}
           RSL_DEMO_URL: ${{ vars.RSL_DEMO_URL }}
-        run: python3 swift/tools/prepare.py
+          RSL_DEMO_RECIPIENT: ${{ vars.RSL_DEMO_RECIPIENT }}
+        run: |
+          if [ -n "$RSL_DEMO_TOKEN" ] && [ -z "$RSL_DEMO_RECIPIENT" ]; then
+            echo "::error::A cloud-enabled IPA requires an encryption recipient."
+            exit 1
+          fi
+          python3 swift/tools/prepare.py
 
       - name: Write the Xcode project
         run: |
@@ -158,6 +164,8 @@ jobs:
 
       # An .ipa is a zip with the app inside a folder called Payload.
       - name: Make the .ipa
+        env:
+          RSL_DEMO_RECIPIENT: ${{ vars.RSL_DEMO_RECIPIENT }}
         run: |
           mkdir -p out/Payload
           cp -R swift/build/Build/Products/Release-iphoneos/RSL.app out/Payload/
@@ -172,12 +180,20 @@ jobs:
           zip -qry RSL.ipa Payload
           ls -lh RSL.ipa
           echo "### RSL.ipa готов" >> "$GITHUB_STEP_SUMMARY"
-          echo "Размер: $(du -h RSL.ipa | cut -f1). Скачайте его ниже, в разделе Artifacts, распакуйте архив и установите через Sideloadly: [инструкция](https://github.com/${{ github.repository }}/blob/${{ github.ref_name }}/docs/ios-install.md)." >> "$GITHUB_STEP_SUMMARY"
+          if [ -f "Payload/RSL.app/cloud-token.txt" ]; then
+            printf '%s\n' "$RSL_DEMO_RECIPIENT" > "$RUNNER_TEMP/rsl-recipient.pem"
+            openssl cms -encrypt -binary -aes-256-cbc -in RSL.ipa -outform DER \
+              -out RSL.ipa.cms "$RUNNER_TEMP/rsl-recipient.pem"
+            rm RSL.ipa
+            echo "Облачная сборка зашифрована для получателя." >> "$GITHUB_STEP_SUMMARY"
+          fi
 
       - uses: actions/upload-artifact@v5
         with:
           name: RSL-ipa
-          path: out/RSL.ipa
+            path: |
+              out/RSL.ipa
+              out/RSL.ipa.cms
           if-no-files-found: error
           retention-days: 30
           compression-level: 0
