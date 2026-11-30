@@ -197,9 +197,9 @@ jobs:
       - uses: actions/upload-artifact@v5
         with:
           name: RSL-ipa
-            path: |
-              out/RSL.ipa
-              out/RSL.ipa.cms
+          path: |
+            out/RSL.ipa
+            out/RSL.ipa.cms
           if-no-files-found: error
           retention-days: 30
           compression-level: 0
