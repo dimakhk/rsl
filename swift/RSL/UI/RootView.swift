@@ -80,9 +80,9 @@ struct RootView: View {
 
     /* The system's clock and battery: light over burgundy (the splash) and
        over a dark camera picture, dark over beige and over a light picture. */
-    private var lightStatusBar: Bool {
+    private func lightStatusBar(sideBySide: Bool) -> Bool {
         if !model.splashDone { return true }
-        if model.historyOpen || model.mode != .gesture { return false }
+        if model.historyOpen || model.mode != .gesture || sideBySide { return false }
         return !(model.cameraReady && model.pictureIsLight)
     }
 
@@ -93,7 +93,6 @@ struct RootView: View {
             set: { if !$0 { model.problem = nil } })) {
                 Button("Понятно", role: .cancel) { model.problem = nil }
             } message: { Text(model.problem ?? "") }
-        .preferredColorScheme(lightStatusBar ? .dark : .light)
         .onAppear {
             model.reduceMotion = reduce
             keyboard.reduceMotion = reduce
@@ -115,7 +114,11 @@ struct RootView: View {
             let top = insets?.top ?? geo.safeAreaInsets.top
             let bottom = insets?.bottom ?? geo.safeAreaInsets.bottom
             let size = CGSize(width: geo.size.width, height: geo.size.height)
-            let m = Metrics(size: size, safeTop: top, safeBottom: bottom)
+            let isPad = UIDevice.current.userInterfaceIdiom == .pad
+            let left = isPad ? (insets?.left ?? geo.safeAreaInsets.leading) : 0
+            let right = isPad ? (insets?.right ?? geo.safeAreaInsets.trailing) : 0
+            let safeSize = CGSize(width: max(1, size.width - left - right), height: size.height)
+            let m = Metrics(size: safeSize, safeTop: top, safeBottom: bottom, isPad: isPad)
             ZStack {
                 Palette.beige
                 KeyboardGuide { [keyboard] height in keyboard.guide(height: height) }
@@ -123,8 +126,10 @@ struct RootView: View {
                     .frame(width: m.width, height: m.height)
                     .clipped()
                     .environment(\.metrics, m)
+                    .offset(x: (left - right) / 2)
             }
             .frame(width: size.width, height: size.height)
+            .preferredColorScheme(lightStatusBar(sideBySide: m.sideBySide) ? .dark : .light)
         }
         .ignoresSafeArea()
     }
@@ -219,8 +224,12 @@ struct PhoneView: View {
         let cameraOpen = model.mode == .gesture
         let keys = model.mode == .keys
 
-        // The messages: y 150 without the camera, under it (467) with.
-        let feedTop = m.top + (cameraOpen ? 408 : 91) * u
+        let split = cameraOpen && m.sideBySide
+        let feedTop = split ? m.headerHeight : (cameraOpen ? m.cameraHeight : m.top + 91 * u)
+        let feedLeft = split ? m.cameraWidth + 48 * u : 0
+        let feedRight = split ? 24 * u : 0
+        var feedMetrics = m
+        feedMetrics.width = m.width - feedLeft - feedRight
         // How far the feed's bottom edge stands off the bottom of the screen.
         var feedBottom = m.bottom + 83 * u                       // above the pills
         if model.mode == .voice { feedBottom = m.bottom + 131 * u }      // above the wave
@@ -230,7 +239,8 @@ struct PhoneView: View {
 
         return ZStack(alignment: .topLeading) {
             FeedView(model: model, height: feedHeight)
-                .place(x: 0, y: feedTop, width: m.width, height: feedHeight)
+                .environment(\.metrics, feedMetrics)
+                .place(x: feedLeft, y: feedTop, width: feedMetrics.width, height: feedHeight)
                 .animation(Motion.pick(Motion.screen, reduce: reduce), value: model.mode)
 
             // «Чтобы начать чат…»: comes up from below, leaves upwards.
@@ -278,6 +288,7 @@ struct PhoneView: View {
     private var dock: some View {
         let u = m.u
         let y = m.height - m.bottom - 69 * u
+        let centerOffset = (m.width - 393 * u) / 2
         let keys = model.mode == .keys
         let onWave = model.mode == .voice
         let gesture = model.mode == .gesture
@@ -295,7 +306,7 @@ struct PhoneView: View {
                 .offset(y: keys && !reduce ? 130 * u : 0)
                 .opacity(reduce && keys ? 0 : 1)
                 .animation(Motion.pick(Motion.soft, reduce: reduce), value: keys)
-                .place(x: x, y: y, width: 88 * u, height: 60 * u)
+                .place(x: centerOffset + x, y: y, width: 88 * u, height: 60 * u)
         }
 
         return ZStack(alignment: .topLeading) {

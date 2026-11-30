@@ -93,7 +93,7 @@ struct SplashScreen: View {
                 .scaleEffect(leaving && !reduce ? 0.75 : 1)
                 .opacity(leaving ? 0 : 1)
                 .animation(Motion.pick(Motion.soft, reduce: reduce), value: leaving)
-                .offset(x: 66 * u, y: m.height / 2 - 58 * u)
+                .offset(x: (m.width - 261 * u) / 2, y: m.height / 2 - 58 * u)
             }
             .frame(width: m.width, height: m.height)
             .offset(y: leaving && !reduce ? -1.03 * m.height : 0)

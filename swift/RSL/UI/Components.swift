@@ -176,7 +176,6 @@ struct DotsView: View {
                     Circle()
                         .frame(width: 4.5 * u, height: 4.5 * u)
                         .opacity(0.25 + 0.75 * v)
-                        .offset(y: -2.5 * u * v)
                 }
             }
         }
@@ -203,24 +202,30 @@ struct FlowLayout: Layout {
     var spacing: CGFloat
     var lineHeight: CGFloat
 
-    private func arrange(_ subviews: Subviews, width: CGFloat) -> (size: CGSize, origins: [CGPoint]) {
-        var origins: [CGPoint] = []
+    private func arrange(_ subviews: Subviews, width: CGFloat) -> (size: CGSize, frames: [CGRect]) {
+        var frames: [CGRect] = []
+        var heights: [CGFloat] = [lineHeight]
+        var rows: [Int] = []
         var x: CGFloat = 0, y: CGFloat = 0, widest: CGFloat = 0
-        var rowHeight = lineHeight
         for s in subviews {
             let size = s.sizeThatFits(ProposedViewSize(width: width, height: nil))
             if x > 0 && x + spacing + size.width > width + 0.5 {
                 widest = max(widest, x)
                 x = 0
-                y += rowHeight
-                rowHeight = lineHeight
+                y += heights[heights.count - 1]
+                heights.append(lineHeight)
             }
             if x > 0 { x += spacing }
-            origins.append(CGPoint(x: x, y: y))
-            rowHeight = max(rowHeight, size.height)
+            let row = heights.count - 1
+            rows.append(row)
+            frames.append(CGRect(origin: CGPoint(x: x, y: y), size: size))
+            heights[row] = max(heights[row], size.height)
             x += size.width
         }
-        return (CGSize(width: max(widest, x), height: y + rowHeight), origins)
+        for i in frames.indices {
+            frames[i].origin.y += (heights[rows[i]] - frames[i].height) / 2
+        }
+        return (CGSize(width: max(widest, x), height: y + heights[heights.count - 1]), frames)
     }
 
     func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
@@ -229,9 +234,10 @@ struct FlowLayout: Layout {
 
     func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
         let placed = arrange(subviews, width: bounds.width)
-        for (s, origin) in zip(subviews, placed.origins) {
-            s.place(at: CGPoint(x: bounds.minX + origin.x, y: bounds.minY + origin.y),
-                    proposal: ProposedViewSize(width: bounds.width, height: nil))
+        for (s, frame) in zip(subviews, placed.frames) {
+            s.place(at: CGPoint(x: bounds.minX + frame.minX, y: bounds.minY + frame.minY),
+                    anchor: .topLeading,
+                    proposal: ProposedViewSize(width: frame.width, height: frame.height))
         }
     }
 }

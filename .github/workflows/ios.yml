@@ -53,6 +53,66 @@ jobs:
           brew list xcodegen >/dev/null 2>&1 || brew install xcodegen
           cd swift && xcodegen generate
 
+      - name: Build for the iPhone (no code signing)
+        run: |
+          cd swift
+          if ! xcodebuild build \
+              -project RSL.xcodeproj -scheme RSL \
+              -configuration Release -sdk iphoneos \
+              -destination "generic/platform=iOS" \
+              -derivedDataPath build \
+              CURRENT_PROJECT_VERSION=${{ github.run_number }} \
+              CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDENTITY="" > ../build.log 2>&1
+          then
+            tail -n 60 ../build.log
+            grep -E "error:|\*\* BUILD FAILED" ../build.log | sort -u | head -n 10 |
+              while IFS= read -r line; do echo "::error title=xcodebuild::$line"; done
+            exit 1
+          fi
+          tail -n 3 ../build.log
+
+      # An .ipa is a zip with the app inside a folder called Payload.
+      - name: Make the .ipa
+        env:
+          RSL_DEMO_RECIPIENT: ${{ vars.RSL_DEMO_RECIPIENT }}
+        run: |
+          mkdir -p out/Payload
+          cp -R swift/build/Build/Products/Release-iphoneos/RSL.app out/Payload/
+          app=out/Payload/RSL.app
+          cmp swift/RSL/Generated/server.json "$app/server.json"
+          cloud_build=false
+          if [ -f swift/RSL/Generated/cloud-token.txt ]; then
+            cmp -s swift/RSL/Generated/cloud-token.txt "$app/cloud-token.txt"
+            cloud_build=true
+          fi
+          # iPASide replaces an existing Mach-O signature when signing with Apple ID.
+          # Use a local ad-hoc signature so CI needs no certificate or profile.
+          find "$app/Frameworks" -depth -name '*.framework' -type d \
+            -exec codesign --force --sign - {} \;
+          codesign --force --sign - "$app"
+          codesign --verify --deep --strict --verbose=2 "$app"
+          cd out
+          zip -qry RSL.ipa Payload
+          ls -lh RSL.ipa
+          echo "### RSL.ipa готов" >> "$GITHUB_STEP_SUMMARY"
+          if [ "$cloud_build" = true ] || [ -f "Payload/RSL.app/cloud-token.txt" ]; then
+            printf '%s\n' "$RSL_DEMO_RECIPIENT" > "$RUNNER_TEMP/rsl-recipient.pem"
+            openssl cms -encrypt -binary -aes-256-cbc -in RSL.ipa -outform DER \
+              -out RSL.ipa.cms "$RUNNER_TEMP/rsl-recipient.pem"
+            rm RSL.ipa
+            echo "Облачная сборка зашифрована для получателя." >> "$GITHUB_STEP_SUMMARY"
+          fi
+
+      - uses: actions/upload-artifact@v5
+        with:
+          name: RSL-ipa
+          path: |
+            out/RSL.ipa
+            out/RSL.ipa.cms
+          if-no-files-found: error
+          retention-days: 30
+          compression-level: 0
+
       - name: Pick and start a simulator
         id: sim
         run: |
@@ -78,8 +138,7 @@ jobs:
           xcrun simctl privacy "$udid" grant microphone io.github.dimakhk.rsl.native || true
           xcrun simctl spawn "$udid" defaults write com.apple.keyboard.preferences DidShowContinuousPathIntroduction -bool true || true
 
-      # A failing test does not hold the .ipa back: the app is still built
-      # below, and the run is marked failed at the very end.
+      # The device IPA is already uploaded. Mark test failures at the end.
       - name: Tests in the Simulator
         id: tests
         continue-on-error: true
@@ -143,66 +202,6 @@ jobs:
           path: shots
           if-no-files-found: ignore
           retention-days: 14
-
-      - name: Build for the iPhone (no code signing)
-        run: |
-          cd swift
-          if ! xcodebuild build \
-              -project RSL.xcodeproj -scheme RSL \
-              -configuration Release -sdk iphoneos \
-              -destination "generic/platform=iOS" \
-              -derivedDataPath build \
-              CURRENT_PROJECT_VERSION=${{ github.run_number }} \
-              CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDENTITY="" > ../build.log 2>&1
-          then
-            tail -n 60 ../build.log
-            grep -E "error:|\*\* BUILD FAILED" ../build.log | sort -u | head -n 10 |
-              while IFS= read -r line; do echo "::error title=xcodebuild::$line"; done
-            exit 1
-          fi
-          tail -n 3 ../build.log
-
-      # An .ipa is a zip with the app inside a folder called Payload.
-      - name: Make the .ipa
-        env:
-          RSL_DEMO_RECIPIENT: ${{ vars.RSL_DEMO_RECIPIENT }}
-        run: |
-          mkdir -p out/Payload
-          cp -R swift/build/Build/Products/Release-iphoneos/RSL.app out/Payload/
-          app=out/Payload/RSL.app
-          cmp swift/RSL/Generated/server.json "$app/server.json"
-          cloud_build=false
-          if [ -f swift/RSL/Generated/cloud-token.txt ]; then
-            cmp -s swift/RSL/Generated/cloud-token.txt "$app/cloud-token.txt"
-            cloud_build=true
-          fi
-          # iPASide replaces an existing Mach-O signature when signing with Apple ID.
-          # Use a local ad-hoc signature so CI needs no certificate or profile.
-          find "$app/Frameworks" -depth -name '*.framework' -type d \
-            -exec codesign --force --sign - {} \;
-          codesign --force --sign - "$app"
-          codesign --verify --deep --strict --verbose=2 "$app"
-          cd out
-          zip -qry RSL.ipa Payload
-          ls -lh RSL.ipa
-          echo "### RSL.ipa готов" >> "$GITHUB_STEP_SUMMARY"
-          if [ "$cloud_build" = true ] || [ -f "Payload/RSL.app/cloud-token.txt" ]; then
-            printf '%s\n' "$RSL_DEMO_RECIPIENT" > "$RUNNER_TEMP/rsl-recipient.pem"
-            openssl cms -encrypt -binary -aes-256-cbc -in RSL.ipa -outform DER \
-              -out RSL.ipa.cms "$RUNNER_TEMP/rsl-recipient.pem"
-            rm RSL.ipa
-            echo "Облачная сборка зашифрована для получателя." >> "$GITHUB_STEP_SUMMARY"
-          fi
-
-      - uses: actions/upload-artifact@v5
-        with:
-          name: RSL-ipa
-          path: |
-            out/RSL.ipa
-            out/RSL.ipa.cms
-          if-no-files-found: error
-          retention-days: 30
-          compression-level: 0
 
       - name: Keep the logs when something fails
         if: failure() || steps.tests.outcome == 'failure'

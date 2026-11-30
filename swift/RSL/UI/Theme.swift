@@ -21,14 +21,24 @@ struct Metrics: Equatable {
     var height: CGFloat = 852
     var top: CGFloat = 59                        // safe areas
     var bottom: CGFloat = 34
+    var isPad = false
+
+    var sideBySide: Bool { isPad && width > height && width >= 700 }
+    var headerHeight: CGFloat { top + 64 * u }
+    var cameraWidth: CGFloat { sideBySide ? (width - 72 * u) * 0.48 : width }
+    var cameraHeight: CGFloat {
+        if sideBySide { return max(1, height - headerHeight - bottom - 84 * u) }
+        if isPad { return top + min(408 * u, height * 0.48) }
+        return top + 408 * u
+    }
 
     init() {}
 
-    /* On a wide screen (an iPad) the app stays a phone-shaped column. */
-    init(size: CGSize, safeTop: CGFloat, safeBottom: CGFloat) {
-        width = min(size.width, size.height * 0.6)
+    init(size: CGSize, safeTop: CGFloat, safeBottom: CGFloat, isPad: Bool) {
+        self.isPad = isPad
+        width = isPad ? size.width : min(size.width, size.height * 0.6)
         height = size.height
-        u = width / 393
+        u = isPad ? min(width / 393, 1.25) : width / 393
         top = safeTop
         bottom = safeBottom
     }

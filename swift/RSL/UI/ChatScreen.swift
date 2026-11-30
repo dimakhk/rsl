@@ -18,7 +18,7 @@ struct TopBar: View {
 
     var body: some View {
         let u = m.u
-        let overCamera = model.mode == .gesture
+        let overCamera = model.mode == .gesture && !m.sideBySide
         let light = model.cameraReady && model.pictureIsLight
         let color: Color = overCamera ? (light ? .black : Palette.beige) : Palette.wine
         ZStack(alignment: .topLeading) {
@@ -103,9 +103,12 @@ struct CameraBlock: View {
 
     var body: some View {
         let u = m.u
-        let height = m.top + 408 * u                 // 467 in the mockup, 59 of it safe area
+        let height = m.cameraHeight
         let open = model.mode == .gesture
-        let shape = UnevenRoundedRectangle(bottomLeadingRadius: 65 * u, bottomTrailingRadius: 65 * u)
+        let topRadius = m.sideBySide ? 32 * u : 0
+        let bottomRadius = (m.sideBySide ? 32 : 65) * u
+        let shape = UnevenRoundedRectangle(topLeadingRadius: topRadius, bottomLeadingRadius: bottomRadius,
+                                           bottomTrailingRadius: bottomRadius, topTrailingRadius: topRadius)
         ZStack(alignment: .top) {
             // A soft burgundy light under the camera's rounded edge while
             // someone is in the frame. Only its opacity breathes.
@@ -142,8 +145,9 @@ struct CameraBlock: View {
             }
             .clipShape(shape)
         }
-        .frame(width: m.width, height: height)
-        .offset(y: open || reduce ? 0 : -1.05 * height)
+        .frame(width: m.cameraWidth, height: height)
+        .offset(x: m.sideBySide ? 24 * u : 0,
+                y: open || reduce ? (m.sideBySide ? m.headerHeight : 0) : -1.05 * height)
         .opacity(reduce && !open ? 0 : 1)
         .animation(Motion.pick(Motion.screen, reduce: reduce), value: model.mode)
         .onChange(of: model.glow) { _, on in
@@ -154,12 +158,15 @@ struct CameraBlock: View {
                 withAnimation(.easeInOut(duration: 0.5)) { pulse = on }
             }
         }
-        .onAppear { model.capture.setView(aspect: m.width / height, bar: (m.top + 50 * u) / height) }
-        .onChange(of: m) { _, now in
-            let h = now.top + 408 * now.u
-            model.capture.setView(aspect: now.width / h, bar: (now.top + 50 * now.u) / h)
-        }
+        .onAppear { updatePreview(m) }
+        .onChange(of: m) { _, now in updatePreview(now) }
         .accessibilityHidden(!open)
+    }
+
+    private func updatePreview(_ metrics: Metrics) {
+        let header = metrics.sideBySide ? 0 : metrics.top + 50 * metrics.u
+        model.capture.setView(aspect: metrics.cameraWidth / metrics.cameraHeight,
+                              bar: header / metrics.cameraHeight)
     }
 }
 
@@ -220,7 +227,6 @@ struct BubbleRow: View {
                 }
                 if message.dots {
                     DotsView()
-                        .offset(y: 4.7 * u)                  // on the baseline of the text
                         .padding(.leading, message.words.isEmpty ? 0 : 0.8 * u)
                         .transition(AnyTransition.opacity)
                 }
@@ -230,7 +236,8 @@ struct BubbleRow: View {
             .frame(minHeight: 40 * u)
             .foregroundStyle(Palette.beige)
             .background(BubbleShape(tailOnRight: right, u: u).fill(Palette.wine))
-            .frame(maxWidth: 295 * u, alignment: right ? .trailing : .leading)     // ~75% of the screen
+            .frame(maxWidth: m.isPad ? min(m.width * 0.78, 560) : 295 * u,
+                   alignment: right ? .trailing : .leading)
             if !right { Spacer(minLength: 0) }
         }
         .padding(right ? .trailing : .leading, right ? 44 * u : 42.5 * u)
@@ -260,7 +267,7 @@ struct FeedView: View {
                                                            reduce: reduce))
                     }
                 }
-                .padding(.top, 53 * u)
+                .padding(.top, (m.isPad ? 24 : 53) * u)
                 .padding(.bottom, 18 * u)
                 .frame(width: m.width)
                 Color.clear.frame(height: 1).id("end")
