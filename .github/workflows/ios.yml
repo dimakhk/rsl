@@ -73,6 +73,7 @@ jobs:
 
       # An .ipa is a zip with the app inside a folder called Payload.
       - name: Make the .ipa
+        id: package
         env:
           RSL_DEMO_RECIPIENT: ${{ vars.RSL_DEMO_RECIPIENT }}
         run: |
@@ -101,6 +102,19 @@ jobs:
               -out RSL.ipa.cms "$RUNNER_TEMP/rsl-recipient.pem"
             rm RSL.ipa
             echo "Облачная сборка зашифрована для получателя." >> "$GITHUB_STEP_SUMMARY"
+
+            # A public device build for installing without the delivery key.
+            rm -f Payload/RSL.app/cloud-token.txt
+            codesign --force --sign - Payload/RSL.app
+            codesign --verify --deep --strict --verbose=2 Payload/RSL.app
+            zip -qry TOLO-offline.ipa Payload
+            offline_entries=$(unzip -Z1 TOLO-offline.ipa)
+            if grep -q 'cloud-token\.txt$' <<< "$offline_entries"; then
+              echo "::error::The offline IPA must not contain a cloud credential."
+              exit 1
+            fi
+            echo "offline=true" >> "$GITHUB_OUTPUT"
+            echo "Также готова TOLO-offline.ipa для локального распознавания жестов." >> "$GITHUB_STEP_SUMMARY"
           fi
 
       - uses: actions/upload-artifact@v5
@@ -113,8 +127,18 @@ jobs:
           retention-days: 30
           compression-level: 0
 
+      - uses: actions/upload-artifact@v5
+        if: steps.package.outputs.offline == 'true'
+        with:
+          name: TOLO-offline-ipa
+          path: out/TOLO-offline.ipa
+          if-no-files-found: error
+          retention-days: 30
+          compression-level: 0
+
       - name: Pick and start a simulator
         id: sim
+        timeout-minutes: 12
         run: |
           xcodebuild -version
           # A 393x852 phone, as in the mockup: the screenshots can then be laid
@@ -165,7 +189,7 @@ jobs:
 
       # The same build, started on each screen in turn: for comparing with the mockup.
       - name: Screenshots
-        if: always()
+        if: always() && steps.sim.outcome == 'success'
         run: |
           udid=${{ steps.sim.outputs.udid }}
           id=io.github.dimakhk.rsl.native
