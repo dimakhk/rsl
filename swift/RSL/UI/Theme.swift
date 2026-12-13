@@ -42,21 +42,9 @@ enum Motion {
         reduce ? fade : animation
     }
 
-    static func progress(_ ms: Double, from: Double, to: Double) -> Double {
-        min(1, max(0, (ms - from) / (to - from)))
-    }
-
-    static func easeOut(_ t: Double) -> Double { 1 - pow(1 - t, 3) }
-    static func settle(_ t: Double) -> Double { t * t * (3 - 2 * t) }
-
-    static func panelRise(at ms: Double) -> CGFloat {
-        switch ms {
-        case 240..<421: return -16 * easeOut(progress(ms, from: 240, to: 421))
-        case 421..<660: return -16 * (1 - settle(progress(ms, from: 421, to: 660)))
-        case 720..<875: return -9 * easeOut(progress(ms, from: 720, to: 875))
-        case 875..<1080: return -9 * (1 - settle(progress(ms, from: 875, to: 1080)))
-        default: return 0
-        }
+    // Reserve room for two standard messages, the dialog link and the dock.
+    static func cameraHeight(_ available: CGFloat) -> CGFloat {
+        max(0, min(available * 0.62, available - 260))
     }
 
     static func verticalDistance(_ delta: CGSize, opening: Bool) -> CGFloat {

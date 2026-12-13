@@ -35,15 +35,16 @@ struct ConversationSheet: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 15) {
-            HStack(alignment: .top) {
+            HStack(alignment: .center) {
+                if let parent = overlay.parent {
+                    CircleAction(icon: "ArrowLeft", label: "Назад", diameter: 44) { navigate(parent) }
+                }
                 Text(overlay.heading)
-                    .font(Typeface.font(34, relativeTo: .largeTitle, weight: .bold))
+                    .font(Typeface.font(27, relativeTo: .title, weight: .bold))
+                    .lineLimit(1).minimumScaleFactor(0.6)
                     .accessibilityAddTraits(.isHeader)
                 Spacer(minLength: 10)
-                CircleAction(icon: overlay.parent == nil ? "X" : "ArrowLeft",
-                             label: overlay.parent == nil ? "Закрыть меню" : "Назад") {
-                    navigate(overlay.parent)
-                }
+                CircleAction(icon: "X", label: "Закрыть меню", diameter: 44) { navigate(nil) }
             }
 
             ScrollView {
@@ -59,6 +60,7 @@ struct ConversationSheet: View {
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
             }
+            .id(overlay)
             .scrollBounceBehavior(.basedOnSize)
             .scrollDismissesKeyboard(.interactively)
             .frame(maxHeight: min(max(90, height - 122), panelHeight))
@@ -82,7 +84,7 @@ struct ConversationSheet: View {
     private var panelHeight: CGFloat {
         switch overlay {
         case .menu: return 263
-        case .history: return min(470, 68 + 65 * CGFloat(max(2, filtered.count)))
+        case .history: return 470
         case .settings: return 420
         case .voices: return 300
         case .help: return 510
@@ -110,21 +112,23 @@ struct ConversationSheet: View {
     }
 
     private var history: some View {
-        Group {
-            TextField("Поиск по истории", text: $query)
+        let results = filtered
+        return LazyVStack(alignment: .leading, spacing: 0) {
+            TextField("Поиск по истории", text: $query,
+                      prompt: Text("Поиск по истории").foregroundColor(Palette.muted))
                 .font(Typeface.font(18))
                 .padding(.horizontal, 15)
                 .frame(minHeight: 52)
                 .background(Palette.incoming, in: Capsule())
                 .padding(.bottom, 16)
                 .accessibilityIdentifier("history-search")
-            if filtered.isEmpty {
+            if results.isEmpty {
                 Text(query.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? "Здесь будут завершённые диалоги" : "Ничего не найдено")
                     .font(Typeface.font(16))
                     .foregroundStyle(Palette.muted)
                     .padding(.vertical, 16)
             } else {
-                ForEach(filtered) { item in
+                ForEach(results) { item in
                     row(item.title, icon: "MessageCircle") { selectChat(item.id) }
                 }
             }
@@ -200,7 +204,7 @@ struct ConversationSheet: View {
     private var help: some View {
         VStack(alignment: .leading, spacing: 18) {
             helpItem("Жесты", "Держите лицо и руки в кадре. Между жестами делайте паузу.")
-            helpItem("Переписка", "Нажмите на полоску или смахните панель вверх, чтобы раскрыть переписку.")
+            helpItem("Переписка", "Нажмите «Весь диалог» или смахните вверх. Кнопка «Камера» вернёт вас к жестам.")
             helpItem("Голос", "Дайте собеседнику ответить. Проверьте текст и нажмите «Отправить».")
             helpItem("Текст", "Напишите ответ. Нажмите на реплику, чтобы показать её крупно и озвучить.")
             Link("Модель easy_sign · ai-forever · CC BY-SA 4.0", destination: URL(string: "https://github.com/ai-forever/easy_sign")!)
@@ -238,6 +242,7 @@ struct ConversationSheet: View {
                 .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
+            .accessibilityLabel(detail.map { title + ", " + $0 } ?? title)
             .accessibilityAddTraits(selected ? .isSelected : [])
         }
     }

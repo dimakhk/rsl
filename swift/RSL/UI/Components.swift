@@ -1,27 +1,5 @@
 import SwiftUI
 
-enum Mark: Hashable {
-    case hand, wordmark
-    static let space = "tolo-conversation"
-}
-
-struct MarkTargets: PreferenceKey {
-    static let defaultValue: [Mark: CGRect] = [:]
-    static func reduce(value: inout [Mark: CGRect], nextValue: () -> [Mark: CGRect]) {
-        value.merge(nextValue()) { _, new in new }
-    }
-}
-
-extension View {
-    func launchTarget(_ mark: Mark) -> some View {
-        background {
-            GeometryReader { proxy in
-                Color.clear.preference(key: MarkTargets.self, value: [mark: proxy.frame(in: .named(Mark.space))])
-            }
-        }
-    }
-}
-
 struct ToloIcon: View {
     let name: String
     var size: CGFloat = 24
@@ -77,48 +55,39 @@ struct CircleAction: View {
     }
 }
 
+
 struct ModeDock: View {
     let active: Mode
     let choose: (Mode) -> Void
-    let markOpacity: Double
 
     var body: some View {
-        HStack(spacing: 0) {
+        HStack(spacing: 2) {
             slot("Жесты", "Hand", .gesture)
             slot("Голос", "Mic", .voice)
-            slot("Клавиатура", "Keyboard", .keys)
+            slot("Текст", "Keyboard", .keys)
         }
-        .padding(.horizontal, 10)
-        .frame(width: 274, height: 76)
-        .background {
-            Capsule()
-                .fill(LinearGradient(colors: [Color(white: 0.22), Palette.ink], startPoint: .topLeading, endPoint: .bottomTrailing))
-                .overlay { Capsule().strokeBorder(Color.white.opacity(0.27)) }
-                .shadow(color: Palette.ink.opacity(0.20), radius: 16, y: 9)
-        }
-        .accessibilityElement(children: .contain)
+        .padding(6)
+        .frame(maxWidth: 360)
+        .background(Palette.ink, in: Capsule())
+        .padding(.horizontal, 18)
+        .padding(.vertical, 8)
     }
 
     private func slot(_ label: String, _ symbol: String, _ mode: Mode) -> some View {
         Button { choose(mode) } label: {
-            ZStack {
-                Circle().fill(active == mode ? Palette.accent : .clear)
-                    .overlay { Circle().strokeBorder(.white.opacity(active == mode ? 0.18 : 0)) }
-                    .frame(width: 64, height: 64)
-                if mode == .gesture {
-                    ToloIcon(name: symbol, size: 31)
-                        .opacity(markOpacity)
-                        .launchTarget(.hand)
-                } else {
-                    ToloIcon(name: symbol, size: 27)
-                }
+            VStack(spacing: 3) {
+                ToloIcon(name: symbol, size: 25)
+                Text(label).font(Typeface.font(13, weight: .semibold))
+                    .dynamicTypeSize(...DynamicTypeSize.xxLarge)
+                    .lineLimit(1).minimumScaleFactor(0.8)
             }
-            .foregroundStyle(Color.white)
-            .frame(maxWidth: .infinity, minHeight: 68)
+            .foregroundStyle(.white)
+            .frame(maxWidth: .infinity, minHeight: 58)
+            .background(active == mode ? Palette.accent : .clear, in: Capsule())
             .contentShape(Rectangle())
         }
         .buttonStyle(PressStyle())
-        .accessibilityLabel(label)
+        .accessibilityLabel(mode == .keys ? "Клавиатура" : label)
         .accessibilityAddTraits(active == mode ? .isSelected : [])
     }
 }
@@ -126,17 +95,41 @@ struct ModeDock: View {
 struct DialogGrip: View {
     let open: Bool
     let action: () -> Void
+    @Environment(\.accessibilityReduceMotion) private var reduce
+    @State private var lift: CGFloat = 0
 
     var body: some View {
         Button(action: action) {
-            Capsule().fill(Palette.grip)
-                .frame(width: 46, height: 5)
-                .frame(width: 142, height: 44)
-                .contentShape(Rectangle())
+            HStack(spacing: 6) {
+                ToloIcon(name: open ? "Hand" : "MessageCircle", size: 19)
+                Text(open ? "Камера" : "Весь диалог")
+                    .font(Typeface.font(16, weight: .semibold))
+                    .lineLimit(1).minimumScaleFactor(0.8)
+                ToloIcon(name: "ChevronDown", size: 17)
+                    .rotationEffect(.degrees(open ? 0 : 180))
+                    .offset(y: lift)
+            }
+            .foregroundStyle(Palette.accent)
+            .padding(.horizontal, 12)
+            .frame(minHeight: 44)
+            .contentShape(Rectangle())
         }
-        .buttonStyle(.plain)
+        .buttonStyle(PressStyle())
         .accessibilityLabel(open ? "Вернуться к камере" : "Открыть диалог")
         .accessibilityIdentifier(open ? "close-dialog" : "open-dialog")
+        .task(id: reduce) {
+            lift = 0
+            guard !open, !reduce else { return }
+            do {
+                try await Task.sleep(for: .milliseconds(300))
+                for distance in [CGFloat(4), CGFloat(2)] {
+                    withAnimation(.easeOut(duration: 0.16)) { lift = -distance }
+                    try await Task.sleep(for: .milliseconds(160))
+                    withAnimation(.easeInOut(duration: 0.21)) { lift = 0 }
+                    try await Task.sleep(for: .milliseconds(230))
+                }
+            } catch { return }
+        }
     }
 }
 
@@ -144,7 +137,7 @@ struct ToloDots: View {
     @Environment(\.accessibilityReduceMotion) private var reduce
 
     var body: some View {
-        TimelineView(.animation(paused: reduce)) { context in
+        TimelineView(.animation(minimumInterval: 1.0 / 20, paused: reduce)) { context in
             let time = context.date.timeIntervalSinceReferenceDate
             HStack(spacing: 3) {
                 ForEach(0..<3) { index in
@@ -157,35 +150,33 @@ struct ToloDots: View {
     }
 }
 
+
+// Only the meter repaints during a microphone callback.
+final class VoiceMeter: ObservableObject {
+    @Published var level = 0.0
+}
+
 struct VoiceWave: View {
-    let level: Double
+    @ObservedObject var meter: VoiceMeter
     let paused: Bool
     @Environment(\.accessibilityReduceMotion) private var reduce
-    @State private var heights = Array(repeating: 0.0, count: 15)
 
     var body: some View {
-        GeometryReader { geo in
-            HStack(spacing: 4) {
-                ForEach(0..<29) { index in
-                    let distance = abs(14 - index)
-                    let envelope = 1 - Double(distance) / 18
-                    let amplitude = paused || reduce ? 0 : heights[distance]
-                    Capsule().fill(.white)
-                        .frame(maxWidth: 7)
-                        .frame(height: 6 + amplitude * envelope * min(152, geo.size.height - 6))
+        TimelineView(.animation(minimumInterval: 1.0 / 30, paused: paused || reduce)) { tick in
+            let phase = reduce ? 0 : tick.date.timeIntervalSinceReferenceDate * 3.2
+            let strength = paused ? 0 : min(1, max(0, meter.level))
+            Canvas { context, size in
+                let step = min(12, size.width / 29)
+                for i in -14...14 {
+                    let x = size.width / 2 + CGFloat(i) * step
+                    let taper = 1 - abs(Double(i)) / 16
+                    let wave = 0.62 + 0.38 * sin(Double(i) * 0.57 - phase)
+                    let gain = paused ? 0 : (0.13 + strength * 0.87) * taper * wave
+                    let h = 6 + CGFloat(gain) * max(0, size.height - 6)
+                    let rect = CGRect(x: x - 3, y: (size.height - h) / 2, width: 6, height: h)
+                    context.fill(Path(roundedRect: rect, cornerRadius: 3), with: .color(.white))
                 }
             }
-            .frame(maxWidth: .infinity, maxHeight: .infinity)
-        }
-        .onChange(of: level) { _, value in
-            guard !paused && !reduce else { return }
-            withAnimation(.easeOut(duration: 0.08)) {
-                heights.insert(value, at: 0)
-                heights.removeLast()
-            }
-        }
-        .onChange(of: paused) { _, value in
-            if value { heights = Array(repeating: 0, count: 15) }
         }
         .accessibilityHidden(true)
     }

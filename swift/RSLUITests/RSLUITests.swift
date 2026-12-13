@@ -9,6 +9,26 @@ final class RSLUITests: XCTestCase {
         app = XCUIApplication()
     }
 
+    func testMainControlsHaveSeparateTapTargets() {
+        launch(["-seed", "1"])
+        let dialog = button("open-dialog")
+        let camera = button("Сменить камеру")
+        let gestures = button("Жесты")
+        let voice = button("Голос")
+        let text = button("Клавиатура")
+        for item in [dialog, camera, gestures, voice, text] {
+            XCTAssertTrue(item.isHittable, item.debugDescription)
+            XCTAssertGreaterThanOrEqual(item.frame.height, 44)
+        }
+        XCTAssertFalse(camera.frame.intersects(dialog.frame))
+        XCTAssertFalse(gestures.frame.intersects(voice.frame))
+        XCTAssertFalse(voice.frame.intersects(text.frame))
+        button("История диалогов").tap()
+        XCTAssertTrue(app.textFields["history-search"].waitForExistence(timeout: 10))
+        button("Закрыть меню").tap()
+        XCTAssertTrue(button("open-dialog").isHittable)
+    }
+
     private func launch(_ additional: [String] = []) {
         app.launchArguments = fixture + additional
         app.launch()

@@ -51,18 +51,16 @@ final class ChatModel: ObservableObject {
     @Published private(set) var cameraSide = Camera.Side.front
     @Published private(set) var cameraTurns = 0
     @Published private(set) var splashDone = false
-    @Published private(set) var gestureEntry = 0
     @Published private(set) var typedDraft = ""
     @Published private(set) var voiceDraft = ""
     @Published private(set) var voicePaused = false
     @Published private(set) var voiceProblem: String?
-    @Published private(set) var audioLevel = 0.0
+    let meter = VoiceMeter()
     @Published var debugShown = false
 
     let capture = Capture()
     let speaker = Speaker()
     let listener = Listener()
-    var reduceMotion = false
 
     private struct Draft {
         var typed: String
@@ -116,7 +114,8 @@ final class ChatModel: ObservableObject {
         capture.onMessage = { [weak self] message in
             let visible = ["Нет доступа к камере", "Камера недоступна", "Камера отключилась",
                            "Не удалось загрузить распознавание", "Загрузка распознавания…"]
-            self?.cameraProblem = message.flatMap { visible.contains($0) ? $0 : nil }
+            let next = message.flatMap { visible.contains($0) ? $0 : nil }
+            if self?.cameraProblem != next { self?.cameraProblem = next }
         }
         capture.onCamera = { [weak self] ready in self?.cameraReady = ready }
 
@@ -124,7 +123,7 @@ final class ChatModel: ObservableObject {
         listener.onRemark = { [weak self] text in self?.heard(text, complete: true) }
         listener.onLevel = { [weak self] level in
             guard let self, self.mode == .voice, !self.voicePaused else { return }
-            self.audioLevel = level
+            self.meter.level = self.meter.level * 0.72 + level * 0.28
         }
         listener.onStopped = { [weak self] failure in
             guard let self, self.mode == .voice else { return }
@@ -149,16 +148,16 @@ final class ChatModel: ObservableObject {
         guard !prepared else { return }
         prepared = true
         Launch.configure(self)
-        if ProcessInfo.processInfo.environment["XCTestConfigurationFilePath"] == nil {
+        if pretendedPicture == nil && ProcessInfo.processInfo.environment["XCTestConfigurationFilePath"] == nil {
             capture.prepare()
         }
+        if Launch.noSplash { splashFinished() }
         startCamera()
     }
 
     func splashFinished() {
         guard !splashDone else { return }
         splashDone = true
-        if mode == .gesture { gestureEntry += 1 }
         startCamera()
         if mode != .voice && !Launch.noAudio { speaker.warmUp() }
     }
@@ -174,7 +173,6 @@ final class ChatModel: ObservableObject {
         mode = next
         speaker.muted = next == .voice
         if next == .gesture {
-            if splashDone { gestureEntry += 1 }
             startCamera()
         }
         if next == .voice {
@@ -264,9 +262,7 @@ final class ChatModel: ObservableObject {
     }
 
     private func add(_ message: Message) {
-        withAnimation(Motion.pick(Motion.soft, reduce: reduceMotion)) {
-            messages.append(message)
-        }
+        messages.append(message)
     }
 
     private func addLeft(_ text: String, speak: Bool) {
@@ -354,7 +350,7 @@ final class ChatModel: ObservableObject {
         guard !voicePaused else { return }
         voicePaused = true
         listener.stop()
-        audioLevel = 0
+        meter.level = 0
         finishPartial()
         updateVoiceDraft()
     }

@@ -28,7 +28,7 @@ struct GestureCamera: View {
     let size: CGSize
     let safeTop: CGFloat
     let split: Bool
-    let markOpacity: Double
+    let history: () -> Void
     let menu: () -> Void
     let flip: () -> Void
 
@@ -75,7 +75,8 @@ struct GestureCamera: View {
                 .background(.black.opacity(0.79), in: RoundedRectangle(cornerRadius: 18))
                 .padding(.horizontal, 22)
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
-                .accessibilityIdentifier("camera-status")
+                .padding(.top, safeTop + 54)
+                .padding(.bottom, 62)
             } else if !model.cameraReady && model.pretendedPicture == nil {
                 ProgressView().tint(.white)
                     .accessibilityLabel("Подключаем камеру")
@@ -84,10 +85,9 @@ struct GestureCamera: View {
 
             HStack {
                 ToloWordmark().foregroundStyle(.white)
-                    .opacity(markOpacity)
-                    .launchTarget(.wordmark)
                 Spacer()
-                CircleAction(icon: "Ellipsis", label: "Меню", onCamera: true, action: menu)
+                CircleAction(icon: "History", label: "История диалогов", onCamera: true, diameter: 46, action: history)
+                CircleAction(icon: "Ellipsis", label: "Меню", onCamera: true, diameter: 46, action: menu)
             }
             .padding(.horizontal, 22)
             .padding(.top, safeTop + 8)
@@ -104,7 +104,7 @@ struct GestureCamera: View {
         .clipShape(UnevenRoundedRectangle(topLeadingRadius: split ? radius : 0, bottomLeadingRadius: radius,
                                           bottomTrailingRadius: radius, topTrailingRadius: split ? radius : 0))
         .contentShape(Rectangle())
-        .accessibilityIdentifier("gesture-camera")
+        .clipped()
         .onChange(of: size, initial: true) { _, value in
             model.capture.setView(aspect: value.width / max(1, value.height), bar: (safeTop + 60) / max(1, value.height))
         }
@@ -135,13 +135,13 @@ struct BubbleRow: View {
                     if message.dots { ToloDots() }
                 }
                 .foregroundStyle(right ? .white : Palette.ink)
-                .padding(.horizontal, 18)
-                .padding(.vertical, 11)
+                .padding(.horizontal, 17)
+                .padding(.vertical, compact ? 9 : 11)
                 .frame(minHeight: 44)
                 .background(right ? Palette.accent : Palette.incoming, in: shape)
                 .contentShape(shape)
             }
-            .buttonStyle(PressStyle())
+            .buttonStyle(.plain)
             .disabled(text.isEmpty)
             .accessibilityIdentifier("message")
             .accessibilityLabel(text.isEmpty ? "Распознавание жеста" : text)
@@ -159,8 +159,7 @@ struct ConversationFeed: View {
         ScrollViewReader { reader in
             GeometryReader { geo in
                 ScrollView {
-                    VStack(spacing: 10) {
-                        Spacer(minLength: 6)
+                    LazyVStack(spacing: 10) {
                         if !model.messages.isEmpty {
                             Text(Calendar.current.isDateInToday(model.chatDate) ? "Сегодня" :
                                 model.chatDate.formatted(.dateTime.day().month().locale(Locale(identifier: "ru_RU"))))
@@ -173,18 +172,18 @@ struct ConversationFeed: View {
                         }
                         Color.clear.frame(height: 1).id("feed-end").accessibilityHidden(true)
                     }
-                    .frame(minHeight: max(0, geo.size.height - 4))
+                    .frame(minHeight: max(0, geo.size.height - 4), alignment: .bottom)
                     .padding(.horizontal, 21)
                     .frame(maxWidth: .infinity)
                 }
                 .scrollDismissesKeyboard(.interactively)
                 .defaultScrollAnchor(.bottom)
-                .onChange(of: model.messages, initial: true) { _, _ in
+                .onChange(of: model.messages.last?.id, initial: true) { _, _ in
                     reader.scrollTo("feed-end", anchor: .bottom)
                 }
             }
         }
-        .accessibilityIdentifier("dialog-feed")
+
     }
 }
 
@@ -197,7 +196,8 @@ struct TextComposer: View {
     var body: some View {
         HStack(spacing: 10) {
             CircleAction(icon: "ChevronDown", label: "Свернуть ввод", action: dismiss)
-            TextField("Ответить", text: Binding(get: { model.typedDraft }, set: model.keyboardWrote))
+            TextField("Ответить", text: Binding(get: { model.typedDraft }, set: model.keyboardWrote),
+                      prompt: Text("Ответить").foregroundColor(Palette.muted))
                 .font(Typeface.font(19))
                 .foregroundStyle(Palette.ink)
                 .padding(.horizontal, 16)
@@ -242,41 +242,49 @@ struct VoiceScreen: View {
         GeometryReader { geo in
             VStack(alignment: .leading, spacing: 12) {
                 HStack(alignment: .top) {
-                    Text(model.voicePaused ? "Пауза" : "Слушаю")
+                    Text(model.voiceProblem != nil ? "Микрофон" : (model.voicePaused ? "Пауза" : "Слушаю"))
+                        .lineLimit(1).minimumScaleFactor(0.55)
                         .font(Typeface.font(48, relativeTo: .largeTitle, weight: .bold))
                         .accessibilityAddTraits(.isHeader)
                     Spacer(minLength: 8)
                     CircleAction(icon: "X", label: "Отменить запись", filled: true, action: model.cancelVoice)
                 }
-                Spacer(minLength: 0)
-                VoiceWave(level: model.audioLevel, paused: model.voicePaused)
-                    .frame(height: min(178, max(34, geo.size.height * 0.25)))
-                Spacer(minLength: 0)
-                if let failure = model.voiceProblem {
-                    Text(failure).font(Typeface.font(18))
-                    if failure.hasPrefix("Разрешите") {
-                        Button("Открыть настройки") {
-                            if let url = URL(string: UIApplication.openSettingsURLString) { openURL(url) }
-                        }.buttonStyle(.bordered)
+                VoiceWave(meter: model.meter, paused: model.voicePaused)
+                    .frame(height: min(138, max(36, geo.size.height * 0.18)))
+                    .padding(.vertical, 8)
+                ScrollView {
+                    VStack(alignment: .leading, spacing: 16) {
+                        if let failure = model.voiceProblem {
+                            Text(failure).font(Typeface.font(18))
+                            if failure.hasPrefix("Разрешите") {
+                                Button("Открыть настройки") {
+                                    if let url = URL(string: UIApplication.openSettingsURLString) { openURL(url) }
+                                }.buttonStyle(.bordered)
+                            }
+                        } else if model.voiceDraft.isEmpty {
+                            Text(model.voicePaused ? "Нажмите «Продолжить» для записи" : "Говорите, здесь появится текст")
+                                .font(Typeface.font(21))
+                        }
+                        if !model.voiceDraft.isEmpty {
+                            Text(model.voiceDraft)
+                                .font(Typeface.font(32, relativeTo: .title, weight: .semibold))
+                                .fixedSize(horizontal: false, vertical: true)
+                                .accessibilityIdentifier("voice-draft")
+                        }
                     }
+                    .frame(maxWidth: .infinity, alignment: .leading)
                 }
-                if !model.voiceDraft.isEmpty {
-                    ScrollView {
-                        Text(model.voiceDraft)
-                            .font(Typeface.font(46, relativeTo: .largeTitle, weight: .semibold))
-                            .frame(maxWidth: .infinity, alignment: .leading)
-                            .textSelection(.enabled)
-                            .accessibilityIdentifier("voice-draft")
-                    }
-                    .frame(minHeight: 56, maxHeight: max(60, geo.size.height * 0.23))
-                }
+                .scrollBounceBehavior(.basedOnSize)
+                .defaultScrollAnchor(.bottom)
                 ViewThatFits(in: .horizontal) {
-                    HStack(spacing: 6) { pause; send }
+                    HStack(spacing: 6) { pause; send }.fixedSize(horizontal: true, vertical: false)
                     VStack(spacing: 6) { pause; send }
                 }
+                .dynamicTypeSize(...DynamicTypeSize.xxLarge)
                 .padding(5)
                 .background(.black.opacity(0.32), in: RoundedRectangle(cornerRadius: 42))
                 .overlay { RoundedRectangle(cornerRadius: 42).strokeBorder(.white.opacity(0.22)) }
+                .frame(maxWidth: .infinity)
             }
             .padding(.horizontal, 21)
             .padding(.top, 8)

@@ -210,7 +210,7 @@ final class Capture {
 
     private func frame(_ buffer: CVPixelBuffer) {
         let width = CGFloat(CVPixelBufferGetWidth(buffer)), height = CGFloat(CVPixelBufferGetHeight(buffer))
-        watchPicture(buffer, width: width, height: height)
+        if onPicture != nil { watchPicture(buffer, width: width, height: height) }
         guard capturing, !switching else { return }
         let now = Capture.now()
         if now < captureSince { return }                 // the screen's transition is still playing

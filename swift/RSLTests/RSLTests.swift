@@ -351,12 +351,13 @@ final class DrawingTests: XCTestCase {
         XCTAssertEqual(Icons.close.parts[0].stroke ?? 0, 2.33333, accuracy: 0.0001)
     }
 
-    func testConversationPanelHasTwoRisesAndStops() {
-        XCTAssertEqual(Motion.panelRise(at: 239), 0)
-        XCTAssertEqual(Motion.panelRise(at: 421), -16)
-        XCTAssertEqual(Motion.panelRise(at: 690), 0)
-        XCTAssertEqual(Motion.panelRise(at: 875), -9)
-        XCTAssertEqual(Motion.panelRise(at: 1080), 0)
+    func testCameraLeavesRoomForControlsAndPreview() {
+        for height: CGFloat in [480, 548, 647, 759, 850, 1024, 1250] {
+            let camera = Motion.cameraHeight(height)
+            XCTAssertGreaterThanOrEqual(camera, 220)
+            XCTAssertGreaterThanOrEqual(height - camera, 260)
+            XCTAssertLessThanOrEqual(camera, height * 0.62)
+        }
     }
 
     func testDialogueDragRequiresVerticalMovementInTheExpectedDirection() {

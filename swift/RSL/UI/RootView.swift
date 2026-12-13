@@ -6,93 +6,61 @@ struct RootView: View {
     @StateObject private var model = ChatModel()
     @State private var overlay: ConversationOverlay?
     @State private var helpParent: ConversationOverlay = .menu
-    @State private var targets: [Mark: CGRect] = [:]
-    @State private var nudgeStart: Date?
-    @GestureState private var openDrag: CGFloat = 0
-    @GestureState private var closeDrag: CGFloat = 0
 
     @Environment(\.accessibilityReduceMotion) private var reduce
     @Environment(\.scenePhase) private var scene
 
     var body: some View {
-        GeometryReader { geo in
-            let size = geo.size
-            let landscape = UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }
-                .first { $0.windows.contains(where: \.isKeyWindow) }?.interfaceOrientation.isLandscape
-                ?? (size.width > size.height)
-            let split = UIDevice.current.userInterfaceIdiom == .pad && landscape && size.width >= 700
-            let markOpacity = model.splashDone || Launch.noSplash ? 1.0 : 0.0
-            ZStack(alignment: .bottom) {
-                main(size, top: geo.safeAreaInsets.top, bottom: geo.safeAreaInsets.bottom,
-                     split: split, markOpacity: markOpacity)
-                    .blur(radius: menuVisible ? 10 : 0)
-                    .allowsHitTesting(overlay == nil && model.splashDone)
-                    .accessibilityHidden(overlay != nil || !model.splashDone)
+        ZStack(alignment: .bottom) {
+            GeometryReader { geo in
+                main(geo.size, top: geo.safeAreaInsets.top)
+            }
+            .environment(\.colorScheme, .light)
+            .ignoresSafeArea(.keyboard, edges: model.mode == .keys && overlay == nil ? [] : .bottom)
+            .allowsHitTesting(overlay == nil && model.splashDone)
+            .accessibilityHidden(overlay != nil || !model.splashDone)
 
-                if let overlay {
-                    if case .message(let text) = overlay {
-                        LargeMessageScreen(model: model, text: text) { show(nil) }
-                            .transition(.opacity)
-                    } else {
-                        Color.black.opacity(0.33)
-                            .ignoresSafeArea()
-                            .onTapGesture { show(nil) }
-                            .accessibilityHidden(true)
-                            .transition(.opacity)
-                        ConversationSheet(model: model, overlay: overlay, height: size.height, navigate: navigate,
-                                          newChat: createChat, selectChat: selectChat)
-                            .transition(reduce ? .opacity : .move(edge: .bottom).combined(with: .opacity))
+            if let overlay {
+                if case .message(let text) = overlay {
+                    LargeMessageScreen(model: model, text: text) { show(nil) }
+                        .transition(.opacity)
+                } else {
+                    Color.black.opacity(0.42)
+                        .ignoresSafeArea()
+                        .onTapGesture { show(nil) }
+                        .accessibilityHidden(true)
+                    GeometryReader { geo in
+                        ConversationSheet(model: model, overlay: overlay, height: geo.size.height,
+                                          navigate: navigate, newChat: createChat, selectChat: selectChat)
+                            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottom)
                     }
-                }
-
-                if !model.splashDone {
-                    SplashScreen(skip: Launch.noSplash, frozenAt: Launch.splashAt, size: size,
-                                 top: geo.safeAreaInsets.top, bottom: geo.safeAreaInsets.bottom,
-                                 targets: targets, onDone: model.splashFinished)
-                        .zIndex(2)
-                }
-
-                if model.debugShown && model.splashDone && overlay == nil {
-                    DebugBox(model: model).frame(width: 270)
-                        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
-                        .padding(.top, 70)
-                        .padding(.leading, 8)
-                        .allowsHitTesting(false)
+                    .transition(.opacity)
                 }
             }
-            .frame(width: size.width, height: size.height)
-            .coordinateSpace(name: Mark.space)
-            .onPreferenceChange(MarkTargets.self) { value in
-                if !model.splashDone { targets = value }
+
+            if !model.splashDone && !Launch.noSplash {
+                SplashScreen(frozenAt: Launch.splashAt, onDone: model.splashFinished)
+                    .transition(.opacity)
+                    .zIndex(2)
             }
-            .background(Palette.paper.ignoresSafeArea())
-            .preferredColorScheme(!model.splashDone || model.mode == .voice ||
-                                  (model.mode == .gesture && overlay == nil && !split) ? .dark : .light)
+
+            if model.debugShown && model.splashDone && overlay == nil {
+                DebugBox(model: model).frame(width: 270)
+                    .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+                    .padding(.top, 70)
+                    .padding(.leading, 8)
+                    .allowsHitTesting(false)
+            }
         }
+        .background(Palette.paper.ignoresSafeArea())
+        .preferredColorScheme(model.mode == .voice || (model.mode == .gesture && overlay == nil) ? .dark : .light)
         .onAppear {
-            model.reduceMotion = reduce
             model.prepare()
             if Launch.initialHistory { show(.history) }
         }
-        .onChange(of: reduce) { _, value in
-            model.reduceMotion = value
-            if value { stopNudge() }
-        }
         .onChange(of: scene) { _, value in
-            if value == .background {
-                stopNudge()
-                model.enterBackground()
-            } else if value == .active {
-                model.enterForeground()
-            }
-        }
-        .onChange(of: model.gestureEntry) { _, _ in
-            if !reduce && overlay == nil && scene != .background { nudgeStart = Date() }
-        }
-        .task(id: nudgeStart) {
-            guard let start = nudgeStart else { return }
-            do { try await Task.sleep(for: .milliseconds(1080)) } catch { return }
-            if nudgeStart == start { stopNudge() }
+            if value == .background { model.enterBackground() }
+            if value == .active { model.enterForeground() }
         }
         .alert("Сообщение", isPresented: Binding(
             get: { model.problem != nil }, set: { if !$0 { model.problem = nil } })) {
@@ -100,157 +68,133 @@ struct RootView: View {
             } message: { Text(model.problem ?? "") }
     }
 
-    private var menuVisible: Bool {
-        guard let overlay else { return false }
-        if case .message = overlay { return false }
-        return true
-    }
 
     @ViewBuilder
-    private func main(_ size: CGSize, top: CGFloat, bottom: CGFloat, split: Bool, markOpacity: Double) -> some View {
-        let dockBottom = max(8, 32 - bottom)
+    private func main(_ size: CGSize, top: CGFloat) -> some View {
         switch model.mode {
         case .gesture:
+            let split = size.width >= 700 && size.width > size.height
             if split {
-                let left = (size.width - 44) * 0.54
-                HStack(spacing: 20) {
-                    camera(width: left, height: max(1, size.height - 16), top: 0, split: true, marks: markOpacity)
+                HStack(spacing: 0) {
+                    camera(width: (size.width - 24) * 0.53, height: max(1, size.height - 24), split: true)
                     VStack(spacing: 0) {
                         previewMessages
-                        dock(markOpacity)
+                        dock
                     }
-                    .padding(.bottom, dockBottom)
-                    .frame(maxWidth: .infinity)
                 }
-                .padding(.horizontal, 12)
-                .padding(.top, 8)
+                .padding(12)
+                .background(alignment: .top) { Palette.ink.frame(height: top).offset(y: -top) }
             } else {
-                let cameraHeight = max(120, min(size.height * 0.66, size.height - 210))
                 VStack(spacing: 0) {
-                    camera(width: size.width, height: cameraHeight + top, top: top, split: false, marks: markOpacity)
+                    camera(width: size.width, height: Motion.cameraHeight(size.height) + top, split: false, top: top)
                         .padding(.top, -top)
                     previewMessages
-                    dock(markOpacity)
-                        .padding(.top, 6)
-                        .padding(.bottom, dockBottom)
+                    dock
                 }
             }
         case .idle, .keys:
-            dialog(dockBottom: dockBottom, marks: markOpacity)
+            dialog
         case .voice:
-            VoiceScreen(model: model, bottomPadding: dockBottom)
+            VoiceScreen(model: model, bottomPadding: 8)
         }
     }
 
-    private func camera(width: CGFloat, height: CGFloat, top: CGFloat, split: Bool, marks: Double) -> some View {
+    private func camera(width: CGFloat, height: CGFloat, split: Bool, top: CGFloat = 0) -> some View {
         GestureCamera(model: model, size: CGSize(width: width, height: height), safeTop: top, split: split,
-                      markOpacity: marks, menu: { show(.menu) }, flip: {
-                          stopNudge()
-                          model.flipCamera()
-                      })
-            .simultaneousGesture(openGesture)
+                      history: { show(.history) }, menu: { show(.menu) }, flip: model.flipCamera)
+            .simultaneousGesture(swipe(opening: true))
     }
 
     private var previewMessages: some View {
-        TimelineView(.animation(paused: nudgeStart == nil || reduce)) { context in
-            let rise = nudgeStart.map { Motion.panelRise(at: context.date.timeIntervalSince($0) * 1000) } ?? 0
-            VStack(spacing: 5) {
-                DialogGrip(open: false) { choose(.idle) }
-                if model.messages.isEmpty {
-                    Text("Держите лицо и руки в кадре")
-                        .font(Typeface.font(18))
-                        .multilineTextAlignment(.center)
-                        .foregroundStyle(Palette.muted)
-                        .padding(.horizontal, 22)
-                        .frame(maxHeight: .infinity)
-                } else {
-                    ForEach(Array(model.messages.suffix(2))) { message in
-                        BubbleRow(message: message, size: model.messageSize, compact: true, open: openMessage)
-                            .padding(.horizontal, 21)
+        VStack(spacing: 0) {
+            DialogGrip(open: false) { choose(.idle) }
+            if model.messages.isEmpty {
+                Text(model.cameraProblem == nil ? "Покажите жест" : "Можно ответить голосом или текстом")
+                    .font(Typeface.font(18, weight: .semibold))
+                    .multilineTextAlignment(.center)
+                    .foregroundStyle(Palette.muted)
+                    .padding(.horizontal, 18)
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+            } else {
+                ScrollView {
+                    VStack(spacing: 7) {
+                        ForEach(Array(model.messages.suffix(2))) { message in
+                            BubbleRow(message: message, size: model.messageSize, compact: true, open: openMessage)
+                        }
                     }
-                    Spacer(minLength: 0)
+                    .padding(.horizontal, 18)
+                    .padding(.vertical, 4)
+                    .frame(maxWidth: .infinity)
                 }
+                .scrollBounceBehavior(.basedOnSize)
+                .defaultScrollAnchor(.bottom)
             }
-            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
-            .background(Palette.paper)
-            .contentShape(Rectangle())
-            .offset(y: reduce ? 0 : rise + openDrag)
         }
-        .animation(Motion.pick(Motion.soft, reduce: reduce), value: openDrag)
-        .simultaneousGesture(openGesture)
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .clipped()
+        .contentShape(Rectangle())
+        .simultaneousGesture(swipe(opening: true))
     }
 
-    private func dialog(dockBottom: CGFloat, marks: Double) -> some View {
+    private var dialog: some View {
         VStack(spacing: 0) {
-            VStack(spacing: 0) {
+            HStack(spacing: 8) {
+                Text("Диалог")
+                    .font(Typeface.font(28, relativeTo: .title, weight: .bold))
+                    .lineLimit(1).minimumScaleFactor(0.68)
+                    .accessibilityAddTraits(.isHeader)
+                    .accessibilityIdentifier("dialog-title")
+                Spacer(minLength: 0)
                 if model.mode == .idle {
                     DialogGrip(open: true) { choose(.gesture) }
                 }
-                HStack(alignment: .center) {
-                    Text("Диалог")
-                        .font(Typeface.font(40, relativeTo: .largeTitle, weight: .bold))
-                        .accessibilityAddTraits(.isHeader)
-                        .accessibilityIdentifier("dialog-title")
-                    Spacer(minLength: 10)
-                    CircleAction(icon: "Ellipsis", label: "Меню") { show(.menu) }
-                }
-                .padding(.horizontal, 22)
-                .padding(.vertical, model.mode == .keys ? 8 : 0)
+                CircleAction(icon: "Ellipsis", label: "Меню") { show(.menu) }
             }
-            .offset(y: reduce ? 0 : closeDrag)
-            .animation(Motion.pick(Motion.soft, reduce: reduce), value: closeDrag)
-            .simultaneousGesture(closeGesture, including: model.mode == .idle ? .all : .none)
+            .padding(.horizontal, 16)
+            .padding(.vertical, 6)
+            .contentShape(Rectangle())
+            .simultaneousGesture(swipe(opening: false), including: model.mode == .idle ? .all : .subviews)
 
-            ConversationFeed(model: model, open: openMessage).id(model.chatID)
-                .padding(.top, 8)
-                .padding(.bottom, 10)
+            if model.messages.isEmpty {
+                VStack(spacing: 8) {
+                    ToloIcon(name: "MessageCircle", size: 34)
+                    Text(model.mode == .keys ? "Напишите сообщение" : "Начните диалог")
+                        .font(Typeface.font(20, weight: .semibold))
+                    if model.mode == .idle {
+                        Text("Выберите способ общения внизу").font(Typeface.font(16))
+                    }
+                }
+                .multilineTextAlignment(.center)
+                .foregroundStyle(Palette.muted)
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+            } else {
+                ConversationFeed(model: model, open: openMessage).id(model.chatID)
+                    .padding(.bottom, 8)
+            }
 
             if model.mode == .keys {
                 TextComposer(model: model, wantsKeyboard: overlay == nil) { choose(.idle) }
-                    .padding(.bottom, 7)
+                    .padding(.vertical, 7)
             } else {
-                dock(marks)
-                    .padding(.bottom, dockBottom)
+                dock
             }
         }
         .foregroundStyle(Palette.ink)
     }
 
-    private func dock(_ markOpacity: Double) -> some View {
-        ModeDock(active: model.mode, choose: { mode in
-            choose(model.mode == mode ? .idle : mode)
-        }, markOpacity: markOpacity)
+    private var dock: some View {
+        ModeDock(active: model.mode, choose: { choose(model.mode == $0 ? .idle : $0) })
     }
 
-    private var openGesture: some Gesture {
-        DragGesture(minimumDistance: 0)
-            .updating($openDrag) { value, state, _ in
-                state = -min(32, Motion.verticalDistance(value.translation, opening: true) * 0.26)
-            }
-            .onChanged { _ in stopNudge() }
-            .onEnded { if Motion.verticalDistance($0.translation, opening: true) >= 48 { choose(.idle) } }
-    }
-
-    private var closeGesture: some Gesture {
-        DragGesture(minimumDistance: 0)
-            .updating($closeDrag) { value, state, _ in
-                state = min(32, Motion.verticalDistance(value.translation, opening: false) * 0.26)
-            }
-            .onEnded { if Motion.verticalDistance($0.translation, opening: false) >= 48 { choose(.gesture) } }
-    }
-
-    private func stopNudge() {
-        guard nudgeStart != nil else { return }
-        if reduce || scene == .background {
-            nudgeStart = nil
-        } else {
-            withAnimation(.easeOut(duration: 0.12)) { nudgeStart = nil }
+    private func swipe(opening: Bool) -> some Gesture {
+        DragGesture(minimumDistance: 16).onEnded { value in
+            guard Motion.verticalDistance(value.translation, opening: opening) >= 48 else { return }
+            choose(opening ? .idle : .gesture)
         }
     }
 
     private func choose(_ mode: Mode) {
-        stopNudge()
-        withAnimation(Motion.pick(Motion.soft, reduce: reduce)) { model.setMode(mode) }
+        model.setMode(mode)
     }
 
     private func openMessage(_ text: String) {
@@ -265,20 +209,19 @@ struct RootView: View {
 
     private func show(_ next: ConversationOverlay?) {
         guard overlay != next else { return }
-        stopNudge()
         if case .message = overlay { model.speaker.stop() }
         if next == .history { model.keep() }
         model.setOverlayOpen(next != nil)
-        withAnimation(Motion.pick(Motion.soft, reduce: reduce)) { overlay = next }
+        withAnimation(reduce ? nil : Motion.fade) { overlay = next }
     }
 
     private func createChat() {
-        withAnimation(Motion.pick(Motion.soft, reduce: reduce)) { model.newChat() }
+        model.newChat()
         show(nil)
     }
 
     private func selectChat(_ id: UUID) {
-        withAnimation(Motion.pick(Motion.soft, reduce: reduce)) { model.openChat(id) }
+        model.openChat(id)
         show(nil)
     }
 }

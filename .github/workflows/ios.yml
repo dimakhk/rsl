@@ -169,7 +169,7 @@ jobs:
         run: |
           cd swift
           set +e
-          xcodebuild test \
+          xcodebuild test -parallel-testing-enabled NO \
             -project RSL.xcodeproj -scheme RSL \
             -destination "id=${{ steps.sim.outputs.udid }}" \
             -derivedDataPath build \
@@ -183,6 +183,10 @@ jobs:
             grep -E "error:|XCTAssert|\*\* TEST FAILED|\*\* BUILD FAILED" ../test.log | sort -u | head -n 40 > ../errors.txt || true
             cat ../errors.txt
             head -n 10 ../errors.txt | while IFS= read -r line; do echo "::error title=xcodebuild::$line"; done
+            result=$(find build/Logs/Test -maxdepth 1 -name '*.xcresult' | head -1)
+            if [ -n "$result" ]; then
+              xcrun xcresulttool export attachments --path "$result" --output-path ../failures --only-failures || true
+            fi
             tail -n 40 ../test.log
             exit 1
           fi
@@ -216,7 +220,18 @@ jobs:
           shot voice 5 $quiet -nosplash 1 -screen voice -seed 1
           shot keys 6 $quiet -nosplash 1 -screen keys -seed 1
           shot history 5 $quiet -nosplash 1 -screen history -seed 1
-          shot messages 5 $quiet -nosplash 1 -seed 1
+          shot messages 5 $quiet -nosplash 1 -screen chat -seed 1 -picture dark
+          shot empty 4 $quiet -nosplash 1 -picture dark
+          # Reuse the simulator binary for the tablet layout.
+          pad=$(xcrun simctl list devices available | grep -E '^ +iPad' | head -n 1 | grep -oE '[0-9A-F]{8}-[0-9A-F-]{27}' || true)
+          if [ -n "$pad" ]; then
+            xcrun simctl shutdown "$udid" || true
+            udid=$pad
+            xcrun simctl bootstatus "$udid" -b
+            xcrun simctl install "$udid" "$app"
+            shot ipad-gesture 6 $quiet -nosplash 1 -picture light -seed 1
+            shot ipad-voice 4 $quiet -nosplash 1 -screen voice -seed 1 -picture dark
+          fi
           ls -l shots
 
       - uses: actions/upload-artifact@v5
@@ -234,6 +249,7 @@ jobs:
           name: logs
           path: |
             test.log
+            failures
             build.log
           if-no-files-found: ignore
           retention-days: 7
