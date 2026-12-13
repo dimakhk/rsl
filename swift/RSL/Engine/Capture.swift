@@ -53,6 +53,8 @@ final class Capture {
     private var capturing = false
     private var captureSince: Double = 0
     private var usingCloud: Bool? = nil
+    private var localOnly = false
+    private var cloudAvailable: Bool { !localOnly && cloud.online }
     private var modelState = ModelState.idle
     private var person = false
     private var listening = false
@@ -73,7 +75,7 @@ final class Capture {
         recognizer.callbackQueue = frames
         framer.callbackQueue = frames
         recognizer.onWord = { [weak self] word in
-            guard let self = self, self.capturing, !self.cloud.online else { return }
+            guard let self = self, self.capturing, !self.cloudAvailable else { return }
             DispatchQueue.main.async { self.onWord?(word) }
         }
         recognizer.onStats = { [weak self] stats in
@@ -85,14 +87,14 @@ final class Capture {
             let slow = self.capturing && self.captureSince > 0 && Capture.now() - self.captureSince > 3000 &&
                        stats.fps > 0 && stats.fps < 18
             self.setIssue("slow", slow ? String(format: "Мало кадров с камеры (%.0f/с)", stats.fps) : nil)
-            if !self.cloud.online { self.hear(stats.top) }
+            if !self.cloudAvailable { self.hear(stats.top) }
         }
         cloud.onWord = { [weak self] word in
-            guard let self = self, self.capturing else { return }
+            guard let self = self, self.capturing, !self.localOnly else { return }
             DispatchQueue.main.async { self.onWord?(word) }
         }
         cloud.onStats = { [weak self] stats in
-            guard let self = self else { return }
+            guard let self = self, !self.localOnly else { return }
             if stats.online {
                 self.setIssue("model", nil)
                 self.setIssue("frozen", nil)     // those two are the device model's
@@ -141,6 +143,7 @@ final class Capture {
         guard let model = Bundle.main.path(forResource: "s3d", ofType: "onnx"),
               let labels = Bundle.main.path(forResource: "labels", ofType: "json") else {
             modelState = .failed
+            if wanted && !cloudAvailable { setIssue("model", "Не удалось загрузить распознавание") }
             return
         }
         // With the server answering, the device's model is only a reserve: it
@@ -156,7 +159,7 @@ final class Capture {
                 case .failure(let error):
                     self.modelState = .failed
                     NSLog("RSL: model failed: %@", error.localizedDescription)
-                    self.setIssue("model", self.cloud.online || !self.wanted ? nil : "Не удалось загрузить распознавание")
+                    self.setIssue("model", self.cloudAvailable || !self.wanted ? nil : "Не удалось загрузить распознавание")
                 }
             }
         }
@@ -213,7 +216,7 @@ final class Capture {
         if now < captureSince { return }                 // the screen's transition is still playing
         framer.update(buffer, now: now)
         let crop = framer.crop ?? visibleCrop(width: width, height: height)
-        let online = cloud.online
+        let online = cloudAvailable
         if online != usingCloud {                        // the server came or went: start clean
             usingCloud = online
             if online { recognizer.stop() } else if modelState == .ready { recognizer.start() }
@@ -232,7 +235,7 @@ final class Capture {
     }
 
     private func beginCapture() {
-        guard !capturing, modelState == .ready || cloud.online else { return }
+        guard !capturing, modelState == .ready || cloudAvailable else { return }
         capturing = true
         usingCloud = nil
         // Frames and inference are the heaviest work there is. Let the
@@ -240,7 +243,7 @@ final class Capture {
         // video before it can say anything anyway.
         captureSince = Capture.now() + 450
         framer.reset(now: captureSince)
-        cloud.begin()
+        if !localOnly { cloud.begin() }
     }
 
     private func halt() {
@@ -260,6 +263,19 @@ final class Capture {
 
     // MARK: interface (main queue)
 
+    func setLocalOnly(_ enabled: Bool) {
+        frames.async {
+            guard self.localOnly != enabled else { return }
+            self.localOnly = enabled
+            self.halt()
+            guard self.wanted else { return }
+            if self.modelState == .failed {
+                self.setIssue("model", "Не удалось загрузить распознавание")
+            }
+            if self.cameraOn { self.beginCapture() }
+        }
+    }
+
     /* The shape of the camera block on screen (width / height) - for the crop
        used while nobody is found - and how much of it the top bar lies over. */
     func setView(aspect: CGFloat, bar: CGFloat) {
@@ -275,9 +291,9 @@ final class Capture {
         UIApplication.shared.isIdleTimerDisabled = true          // the screen stays on while signing
         frames.async {
             self.wanted = true
-            if self.modelState == .failed && !self.cloud.online {
+            if self.modelState == .failed && !self.cloudAvailable {
                 self.setIssue("model", "Не удалось загрузить распознавание")
-            } else if self.modelState == .loading && !self.cloud.online {
+            } else if self.modelState == .loading && !self.cloudAvailable {
                 self.setIssue("model", "Загрузка распознавания…")
             }
             if self.cameraOn {
@@ -350,7 +366,7 @@ final class Capture {
     func debug(_ done: @escaping (Debug) -> Void) {
         frames.async {
             var d = Debug()
-            d.online = self.cloud.online
+            d.online = self.cloudAvailable
             d.person = self.framer.crop != nil
             if d.online {
                 d.top = self.cloud.stats.top

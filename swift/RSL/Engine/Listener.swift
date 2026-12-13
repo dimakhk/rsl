@@ -17,6 +17,7 @@ final class Listener {
     enum Failure: Error {
         case denied                              // no access to the microphone or to speech recognition
         case unavailable                         // no recogniser for Russian, or no microphone
+        case localUnavailable
     }
 
     static let pause: TimeInterval = 1.6         // silence this long ends a remark
@@ -25,6 +26,8 @@ final class Listener {
     var onText: ((String) -> Void)?              // the remark so far; replaces what was sent before
     var onRemark: ((String) -> Void)?            // the remark is complete
     var onStopped: ((Failure?) -> Void)?         // listening ended by itself
+    var onLevel: ((Double) -> Void)?
+    var localOnly = false
 
     private(set) var note = ""                   // for the debug view
 
@@ -37,6 +40,8 @@ final class Listener {
     private var task: SFSpeechRecognitionTask?
     private var wanted = false
     private var tapped = false
+    private var sessionActive = false
+    private var lastMeterTime = 0.0              // audio tap queue
     private var heard = ""
     private var quiet: DispatchWorkItem?
     private var round = 0                        // answers of an older request are dropped
@@ -85,7 +90,11 @@ final class Listener {
             engine.inputNode.removeTap(onBus: 0)
             tapped = false
         }
-        try? AVAudioSession.sharedInstance().setActive(false, options: [.notifyOthersOnDeactivation])
+        if sessionActive {
+            try? AVAudioSession.sharedInstance().setActive(false, options: [.notifyOthersOnDeactivation])
+            sessionActive = false
+        }
+        onLevel?(0)
     }
 
     private static func authorize(_ done: @escaping (Bool) -> Void) {
@@ -105,10 +114,12 @@ final class Listener {
 
     private func listen() {
         guard let recognizer = recognizer, recognizer.isAvailable else { return fail(.unavailable) }
+        if localOnly && !recognizer.supportsOnDeviceRecognition { return fail(.localUnavailable) }
         let session = AVAudioSession.sharedInstance()
         do {
             try session.setCategory(.playAndRecord, mode: .default, options: [.defaultToSpeaker, .allowBluetooth, .duckOthers])
             try session.setActive(true)
+            sessionActive = true
         } catch {
             return fail(.unavailable)
         }
@@ -122,6 +133,7 @@ final class Listener {
                 self.requestLock.lock()
                 self.request?.append(buffer)
                 self.requestLock.unlock()
+                self.meter(buffer)
             }
             tapped = true
         }
@@ -131,6 +143,22 @@ final class Listener {
             try engine.start()
         } catch {
             return fail(.unavailable)
+        }
+    }
+
+    private func meter(_ buffer: AVAudioPCMBuffer) {
+        let now = ProcessInfo.processInfo.systemUptime
+        guard now - lastMeterTime >= 1.0 / 24,
+              let samples = buffer.floatChannelData?[0], buffer.frameLength > 0 else { return }
+        lastMeterTime = now
+        let frameCount = Int(buffer.frameLength)
+        let steps = stride(from: 0, to: frameCount, by: 4)
+        let energy = steps.reduce(0.0) { $0 + Double(samples[$1] * samples[$1]) }
+        let db = 10 * log10(max(1e-8, energy / Double((frameCount + 3) / 4)))
+        let level = min(1, max(0, (db + 54) / 42))
+        DispatchQueue.main.async { [weak self] in
+            guard let self, self.wanted else { return }
+            self.onLevel?(level)
         }
     }
 
@@ -186,6 +214,7 @@ final class Listener {
         if !said.isEmpty { onRemark?(said) }
         guard wanted, let recognizer = recognizer else { return }
         if failed && said.isEmpty { failures += 1 }
+        if localOnly && failures >= 2 { return fail(.localUnavailable) }
         if onDevice && failures >= 2 {           // the device's own recogniser does not get going
             onDevice = false
             failures = 0

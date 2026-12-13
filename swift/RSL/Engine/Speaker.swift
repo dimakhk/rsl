@@ -46,14 +46,19 @@ final class Speaker: NSObject, AVSpeechSynthesizerDelegate {
     /* The system voice with this name: the best quality the device has. */
     static func systemVoice(_ wanted: Voice) -> AVSpeechSynthesisVoice? {
         let russian = AVSpeechSynthesisVoice.speechVoices().filter { $0.language.hasPrefix("ru") }
-        func named(_ v: Voice) -> AVSpeechSynthesisVoice? {
-            russian
-                .filter { $0.name.localizedCaseInsensitiveContains(v.rawValue) ||
-                          $0.identifier.localizedCaseInsensitiveContains(v.rawValue) ||
-                          $0.name.localizedCaseInsensitiveContains(v.spokenName) }
-                .max { $0.quality.rawValue < $1.quality.rawValue }
-        }
-        return named(wanted) ?? named(wanted.other) ?? russian.first ?? AVSpeechSynthesisVoice(language: "ru-RU")
+        return namedVoice(wanted, among: russian) ?? namedVoice(wanted.other, among: russian) ??
+            russian.first ?? AVSpeechSynthesisVoice(language: "ru-RU")
+    }
+
+    static func hasVoice(_ wanted: Voice) -> Bool {
+        namedVoice(wanted, among: AVSpeechSynthesisVoice.speechVoices().filter { $0.language.hasPrefix("ru") }) != nil
+    }
+
+    private static func namedVoice(_ wanted: Voice, among available: [AVSpeechSynthesisVoice]) -> AVSpeechSynthesisVoice? {
+        available.filter { $0.name.localizedCaseInsensitiveContains(wanted.rawValue) ||
+                           $0.identifier.localizedCaseInsensitiveContains(wanted.rawValue) ||
+                           $0.name.localizedCaseInsensitiveContains(wanted.spokenName) }
+            .max { $0.quality.rawValue < $1.quality.rawValue }
     }
 
     /* The first utterance of a run is the slow one: get it over with, silently. */

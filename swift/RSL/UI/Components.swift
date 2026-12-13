@@ -1,243 +1,192 @@
 import SwiftUI
 
-/* Small pieces the screens are built from: the icons that redraw themselves,
-   the pills, the wave, the typing dots, words that wrap. */
+enum Mark: Hashable {
+    case hand, wordmark
+    static let space = "tolo-conversation"
+}
 
-/* The sound icon. On: the arcs fan out of the speaker one after another.
-   Off: they fold back and the slash is drawn. Both end as the original files.
-   `v` runs from 0 (off) to 1 (on) on a spring. */
-struct SoundIcon: View, Animatable {
-    var v: CGFloat
-    let width: CGFloat
-
-    var animatableData: CGFloat {
-        get { v }
-        set { v = newValue }
-    }
-
-    var body: some View {
-        ZStack {
-            IconView(icon: Icons.soundOn, width: width,
-                     drawn: [1: clamp01((v - 0.4) / 0.3), 2: clamp01((v - 0.62) / 0.38)])
-                .opacity(clamp01((v - 0.3) / 0.25))
-            IconView(icon: Icons.soundOff, width: width, drawn: [2: 1 - clamp01(v / 0.45)])
-                .opacity(clamp01((0.55 - v) / 0.25))
-        }
+struct MarkTargets: PreferenceKey {
+    static let defaultValue: [Mark: CGRect] = [:]
+    static func reduce(value: inout [Mark: CGRect], nextValue: () -> [Mark: CGRect]) {
+        value.merge(nextValue()) { _, new in new }
     }
 }
 
-/* The microphone: the slash is drawn across it or pulled back. */
-struct MicIcon: View, Animatable {
-    var v: CGFloat                               // 0 off (crossed out) ... 1 on
-    let width: CGFloat
-
-    var animatableData: CGFloat {
-        get { v }
-        set { v = newValue }
-    }
-
-    var body: some View {
-        ZStack {
-            IconView(icon: Icons.mic, width: width)
-                .opacity(clamp01((v - 0.45) / 0.3))
-            IconView(icon: Icons.micOff, width: width, drawn: [4: 1 - clamp01(v / 0.6)])
-                .opacity(clamp01((0.75 - v) / 0.3))
-        }
-    }
-}
-
-/* A pill has two faces - burgundy on beige, beige on burgundy (over the wave)
-   - and two states. Everything is there at once; `active` and `onWave` only
-   set opacities and one scale, each on its own spring. */
-struct PillView<IconContent: View>: View {
-    let active: Bool
-    let onWave: Bool
-    let breathing: Bool
-    @ViewBuilder var icon: IconContent
-
-    @Environment(\.metrics) private var m
-    @Environment(\.accessibilityReduceMotion) private var reduce
-    @State private var breath = false
-
-    var body: some View {
-        let u = m.u
-        let a: CGFloat = active ? 1 : 0
-        let w: CGFloat = onWave ? 1 : 0
-        let light = a + w - 2 * a * w            // beige icon: on a burgundy fill, or on the wave while not filled
-        let size = CGSize(width: 88 * u, height: 60 * u)
-        ZStack {
-            Capsule().strokeBorder(Palette.wine, lineWidth: 5 * u)
-                .frame(width: size.width, height: size.height)
-                .opacity(1 - w)
-            Capsule().strokeBorder(Palette.beige, lineWidth: 5 * u)
-                .frame(width: size.width, height: size.height)
-                .opacity(w * (1 - a))
-            icon.foregroundStyle(Palette.wine).opacity(1 - light)
-            icon.foregroundStyle(Palette.beige).opacity(light)
-        }
-        .frame(width: size.width, height: size.height)
-        .background {
-            // The fill spreads from the centre: a disc that outgrows the pill.
-            // (Never scaled to exactly nothing: a zero scale cannot be drawn.)
-            Circle().fill(Palette.wine)
-                .frame(width: 112 * u, height: 112 * u)
-                .scaleEffect(max(a, 0.001))
-                .opacity(a == 0 ? 0 : 1 - w)
-        }
-        .background {
-            // Over the wave the active pill is drawn as in the mockup: its
-            // 5-wide ring stays burgundy - so it melts into the wave - and
-            // the beige fill sits inside it.
-            Circle().fill(Palette.beige)
-                .frame(width: 112 * u, height: 112 * u)
-                .scaleEffect(max(a, 0.001))
-                .opacity(a == 0 ? 0 : w)
-                .frame(width: 78 * u, height: 50 * u)
-                .clipShape(RoundedRectangle(cornerRadius: 25 * u))
-        }
-        .clipShape(Capsule())
-        .contentShape(Capsule())
-        .animation(Motion.pick(.spring(response: 0.38, dampingFraction: 0.8), reduce: reduce), value: active)
-        .animation(Motion.pick(Motion.screen, reduce: reduce), value: onWave)
-        .scaleEffect(breath ? 1.03 : 1)
-        .onChange(of: breathing) { _, on in
-            if on && !reduce {
-                withAnimation(.easeInOut(duration: 2).repeatForever(autoreverses: true)) { breath = true }
-            } else {
-                withAnimation(.easeInOut(duration: 0.3)) { breath = false }
+extension View {
+    func launchTarget(_ mark: Mark) -> some View {
+        background {
+            GeometryReader { proxy in
+                Color.clear.preference(key: MarkTargets.self, value: [mark: proxy.frame(in: .named(Mark.space))])
             }
         }
     }
 }
 
-/* The wavy edge: 3.5 waves across the screen, as drawn. `phase` slides it
-   sideways (1 = one whole wave, which brings it back onto itself). */
-struct WaveCrest: Shape {
-    var phase: CGFloat
+struct ToloIcon: View {
+    let name: String
+    var size: CGFloat = 24
 
-    func path(in rect: CGRect) -> Path {
-        var p = Path()
-        p.move(to: CGPoint(x: rect.minX, y: rect.maxY))
-        let waves: CGFloat = 3.5
-        var x: CGFloat = 0
-        while x <= rect.width + 3 {
-            let angle = (x / rect.width * waves + phase) * 2 * .pi + 0.6
-            let y = 12 - 11 * sin(angle)
-            p.addLine(to: CGPoint(x: rect.minX + min(x, rect.width), y: rect.minY + y / 24 * rect.height))
-            x += 3
-        }
-        p.addLine(to: CGPoint(x: rect.maxX, y: rect.maxY))
-        p.closeSubpath()
-        return p
+    var body: some View {
+        Image("Tolo" + name).renderingMode(.template).resizable()
+            .scaledToFit()
+            .frame(width: size, height: size)
+            .accessibilityHidden(true)
     }
 }
 
-/* The burgundy panel of the voice screen. Its edge floats sideways at an
-   even pace - one wave in 5 seconds - and keeps its height.
+struct ToloWordmark: View {
+    var width: CGFloat = 88
+    var body: some View {
+        Image("ToloWordmark").renderingMode(.template).resizable().scaledToFit()
+            .frame(width: width, height: width * 146 / 553)
+            .accessibilityHidden(true)
+    }
+}
 
-   Drawn frame by frame from the clock: a looping animation started once
-   did not run on the phone. The panel stands still (and costs nothing)
-   when it is away, and with "Reduce Motion" on. */
-struct WaveView: View {
-    let live: Bool                               // the voice screen is open
-    @Environment(\.metrics) private var m
+struct CircleAction: View {
+    let icon: String
+    let label: String
+    var onCamera = false
+    var diameter: CGFloat = 52
+    var angle: Double = 0
+    var filled = false
+    let action: () -> Void
+
+    @Environment(\.accessibilityReduceTransparency) private var solid
     @Environment(\.accessibilityReduceMotion) private var reduce
 
     var body: some View {
-        let u = m.u
-        TimelineView(.animation(paused: !live || reduce)) { context in
-            let t = context.date.timeIntervalSinceReferenceDate
-            let phase = !live || reduce ? 0 : CGFloat(t / 5).truncatingRemainder(dividingBy: 1)
-            ZStack(alignment: .topLeading) {
-                Rectangle().fill(Palette.wine)
-                    .padding(.top, 23 * u)
-                WaveCrest(phase: -phase)
-                    .fill(Palette.wine)
-                    .frame(width: m.width, height: 24 * u)
+        Button(action: action) {
+            ToloIcon(name: icon, size: diameter * 0.46)
+                .rotationEffect(.degrees(reduce ? 0 : angle))
+                .animation(Motion.soft, value: angle)
+                .foregroundStyle(onCamera || filled ? .white : Palette.ink)
+                .frame(width: diameter, height: diameter)
+                .background {
+                    if onCamera {
+                        Circle().fill(solid ? Palette.ink : Color.black.opacity(0.74))
+                            .overlay { Circle().strokeBorder(.white.opacity(0.28)) }
+                    } else {
+                        Circle().fill(filled ? Palette.ink : Palette.incoming)
+                    }
+                }
+                .contentShape(Circle())
+        }
+        .buttonStyle(PressStyle())
+        .accessibilityLabel(label)
+    }
+}
+
+struct ModeDock: View {
+    let active: Mode
+    let choose: (Mode) -> Void
+    let markOpacity: Double
+
+    var body: some View {
+        HStack(spacing: 0) {
+            slot("Жесты", "Hand", .gesture)
+            slot("Голос", "Mic", .voice)
+            slot("Клавиатура", "Keyboard", .keys)
+        }
+        .padding(.horizontal, 10)
+        .frame(width: 274, height: 76)
+        .background {
+            Capsule()
+                .fill(LinearGradient(colors: [Color(white: 0.22), Palette.ink], startPoint: .topLeading, endPoint: .bottomTrailing))
+                .overlay { Capsule().strokeBorder(Color.white.opacity(0.27)) }
+                .shadow(color: Palette.ink.opacity(0.20), radius: 16, y: 9)
+        }
+        .accessibilityElement(children: .contain)
+    }
+
+    private func slot(_ label: String, _ symbol: String, _ mode: Mode) -> some View {
+        Button { choose(mode) } label: {
+            ZStack {
+                Circle().fill(active == mode ? Palette.accent : .clear)
+                    .overlay { Circle().strokeBorder(.white.opacity(active == mode ? 0.18 : 0)) }
+                    .frame(width: 64, height: 64)
+                if mode == .gesture {
+                    ToloIcon(name: symbol, size: 31)
+                        .opacity(markOpacity)
+                        .launchTarget(.hand)
+                } else {
+                    ToloIcon(name: symbol, size: 27)
+                }
             }
+            .foregroundStyle(Color.white)
+            .frame(maxWidth: .infinity, minHeight: 68)
+            .contentShape(Rectangle())
         }
-        .frame(width: m.width, height: m.bottom + 121 * u)
-        .allowsHitTesting(false)
+        .buttonStyle(PressStyle())
+        .accessibilityLabel(label)
+        .accessibilityAddTraits(active == mode ? .isSelected : [])
     }
 }
 
-/* Three dots, as in a messenger: more is coming. */
-struct DotsView: View {
-    @Environment(\.metrics) private var m
+struct DialogGrip: View {
+    let open: Bool
+    let action: () -> Void
+
+    var body: some View {
+        Button(action: action) {
+            Capsule().fill(Palette.grip)
+                .frame(width: 46, height: 5)
+                .frame(width: 142, height: 44)
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel(open ? "Вернуться к камере" : "Открыть диалог")
+        .accessibilityIdentifier(open ? "close-dialog" : "open-dialog")
+    }
+}
+
+struct ToloDots: View {
     @Environment(\.accessibilityReduceMotion) private var reduce
 
     var body: some View {
-        let u = m.u
         TimelineView(.animation(paused: reduce)) { context in
-            let t = context.date.timeIntervalSinceReferenceDate
-            HStack(spacing: 3.5 * u) {
-                ForEach(0..<3, id: \.self) { i in
-                    let v = reduce ? 0.6 : DotsView.blink(t - Double(i) * 0.18)
-                    Circle()
-                        .frame(width: 4.5 * u, height: 4.5 * u)
-                        .opacity(0.25 + 0.75 * v)
+            let time = context.date.timeIntervalSinceReferenceDate
+            HStack(spacing: 3) {
+                ForEach(0..<3) { index in
+                    Circle().frame(width: 4, height: 4)
+                        .opacity(reduce ? 0.7 : 0.65 + 0.35 * sin(time * 6 - Double(index)))
                 }
             }
         }
-    }
-
-    /* 0 at rest, up to 1 a third of the way through each 1.2 s and back. */
-    static func blink(_ time: Double) -> CGFloat {
-        var phase = time.truncatingRemainder(dividingBy: 1.2) / 1.2
-        if phase < 0 { phase += 1 }
-        let x: Double
-        if phase < 0.35 {
-            x = phase / 0.35
-        } else if phase < 0.7 {
-            x = 1 - (phase - 0.35) / 0.35
-        } else {
-            x = 0
-        }
-        return CGFloat(x * x * (3 - 2 * x))                      // ease in and out
+        .accessibilityHidden(true)
     }
 }
 
-/* Words one after another, wrapping like text. */
-struct FlowLayout: Layout {
-    var spacing: CGFloat
-    var lineHeight: CGFloat
+struct VoiceWave: View {
+    let level: Double
+    let paused: Bool
+    @Environment(\.accessibilityReduceMotion) private var reduce
+    @State private var heights = Array(repeating: 0.0, count: 15)
 
-    private func arrange(_ subviews: Subviews, width: CGFloat) -> (size: CGSize, frames: [CGRect]) {
-        var frames: [CGRect] = []
-        var heights: [CGFloat] = [lineHeight]
-        var rows: [Int] = []
-        var x: CGFloat = 0, y: CGFloat = 0, widest: CGFloat = 0
-        for s in subviews {
-            let size = s.sizeThatFits(ProposedViewSize(width: width, height: nil))
-            if x > 0 && x + spacing + size.width > width + 0.5 {
-                widest = max(widest, x)
-                x = 0
-                y += heights[heights.count - 1]
-                heights.append(lineHeight)
+    var body: some View {
+        GeometryReader { geo in
+            HStack(spacing: 4) {
+                ForEach(0..<29) { index in
+                    let distance = abs(14 - index)
+                    let envelope = 1 - Double(distance) / 18
+                    let amplitude = paused || reduce ? 0 : heights[distance]
+                    Capsule().fill(.white)
+                        .frame(maxWidth: 7)
+                        .frame(height: 6 + amplitude * envelope * min(152, geo.size.height - 6))
+                }
             }
-            if x > 0 { x += spacing }
-            let row = heights.count - 1
-            rows.append(row)
-            frames.append(CGRect(origin: CGPoint(x: x, y: y), size: size))
-            heights[row] = max(heights[row], size.height)
-            x += size.width
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
         }
-        for i in frames.indices {
-            frames[i].origin.y += (heights[rows[i]] - frames[i].height) / 2
+        .onChange(of: level) { _, value in
+            guard !paused && !reduce else { return }
+            withAnimation(.easeOut(duration: 0.08)) {
+                heights.insert(value, at: 0)
+                heights.removeLast()
+            }
         }
-        return (CGSize(width: max(widest, x), height: y + heights[heights.count - 1]), frames)
-    }
-
-    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
-        arrange(subviews, width: proposal.width ?? .greatestFiniteMagnitude).size
-    }
-
-    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
-        let placed = arrange(subviews, width: bounds.width)
-        for (s, frame) in zip(subviews, placed.frames) {
-            s.place(at: CGPoint(x: bounds.minX + frame.minX, y: bounds.minY + frame.minY),
-                    anchor: .topLeading,
-                    proposal: ProposedViewSize(width: frame.width, height: frame.height))
+        .onChange(of: paused) { _, value in
+            if value { heights = Array(repeating: 0, count: 15) }
         }
+        .accessibilityHidden(true)
     }
 }

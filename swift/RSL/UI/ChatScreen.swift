@@ -2,79 +2,7 @@ import AVFoundation
 import SwiftUI
 import UIKit
 
-/* The chat: top bar, camera, messages and the keyboard's input. Every element
-   is placed where the mockup has it, in mockup points from the top-left
-   corner of the phone. */
-
-// MARK: top bar
-
-/* The bar's colour follows what is under it: burgundy on the beige screen;
-   over the camera, beige on a dark picture and black on a light one. */
-struct TopBar: View {
-    @ObservedObject var model: ChatModel
-    @Environment(\.metrics) private var m
-    @Environment(\.accessibilityReduceMotion) private var reduce
-    @State private var soundPressed = false
-
-    var body: some View {
-        let u = m.u
-        let overCamera = model.mode == .gesture && !m.sideBySide
-        let light = model.cameraReady && model.pictureIsLight
-        let color: Color = overCamera ? (light ? .black : Palette.beige) : Palette.wine
-        ZStack(alignment: .topLeading) {
-            // Icons are 24-28 wide, the button around them never less than 44.
-            Button(action: model.openHistory) {
-                IconView(icon: Icons.history, width: 24 * u)
-                    .frame(width: 44 * u, height: 44 * u)
-                    .contentShape(Rectangle())
-            }
-            .buttonStyle(PressStyle())
-            .accessibilityLabel("История чатов")
-            .place(x: 31 * u, y: -6 * u, width: 44 * u, height: 44 * u)
-
-            Text(model.title)
-                .font(Typeface.font(20 * u))
-                .lineLimit(1)
-                .frame(width: m.width - 160 * u, height: 32 * u)
-                // The tap area is set before the title is moved into place:
-                // set after, it stays where the title was laid out - at the
-                // left edge, over the history button.
-                .contentShape(Rectangle())
-                .onTapGesture(count: 3) { model.debugShown.toggle() }    // what the model sees, for checking
-                .accessibilityAddTraits(.isHeader)
-                .accessibilityIdentifier("chat-title")
-                .offset(x: 80 * u)
-
-            // A tap turns speaking on and off; a long press changes the voice.
-            SoundIcon(v: model.sound ? 1 : 0, width: 28 * u)
-                .animation(Motion.pick(Motion.soft, reduce: reduce), value: model.sound)
-                .frame(width: 44 * u, height: 44 * u)
-                .contentShape(Rectangle())
-                .scaleEffect(soundPressed ? 0.88 : 1)
-                .animation(Motion.press, value: soundPressed)
-                .onTapGesture { model.toggleSound() }
-                .onLongPressGesture(minimumDuration: 0.5, perform: { model.switchVoice() },
-                                    onPressingChanged: { soundPressed = $0 })
-                .accessibilityElement()
-                .accessibilityAddTraits(.isButton)
-                .accessibilityLabel("Озвучка")
-                .accessibilityValue((model.sound ? "включена" : "выключена") + ", голос " + model.voice.spokenName)
-                .accessibilityAction { model.toggleSound() }
-                .accessibilityAction(named: "Сменить голос") { model.switchVoice() }
-            .place(x: m.width - 76 * u, y: -6 * u, width: 44 * u, height: 44 * u)
-        }
-        .foregroundStyle(color)
-        .frame(width: m.width, height: 32 * u, alignment: .topLeading)
-        .animation(Motion.pick(Motion.screen, reduce: reduce), value: model.mode)
-        .animation(Motion.pick(.easeInOut(duration: 0.3), reduce: reduce), value: light)
-    }
-}
-
-// MARK: camera
-
-/* The picture from the camera. The layer mirrors the front camera by itself,
-   as a selfie camera shows it. */
-struct CameraPreview: UIViewRepresentable {
+private struct CameraPreview: UIViewRepresentable {
     let camera: Camera
 
     final class PreviewView: UIView {
@@ -84,293 +12,362 @@ struct CameraPreview: UIViewRepresentable {
 
     func makeUIView(context: Context) -> PreviewView {
         let view = PreviewView()
-        view.backgroundColor = Palette.uiWine
+        view.backgroundColor = Palette.uiInk
         view.isUserInteractionEnabled = false
         view.previewLayer.session = camera.session
         view.previewLayer.videoGravity = .resizeAspectFill
-        camera.attach(preview: view.previewLayer)            // the camera keeps it upright
+        camera.attach(preview: view.previewLayer)
         return view
     }
 
     func updateUIView(_ view: PreviewView, context: Context) {}
 }
 
-struct CameraBlock: View {
+struct GestureCamera: View {
     @ObservedObject var model: ChatModel
-    @Environment(\.metrics) private var m
-    @Environment(\.accessibilityReduceMotion) private var reduce
-    @State private var pulse = false
+    let size: CGSize
+    let safeTop: CGFloat
+    let split: Bool
+    let markOpacity: Double
+    let menu: () -> Void
+    let flip: () -> Void
+
+    @Environment(\.openURL) private var openURL
 
     var body: some View {
-        let u = m.u
-        let height = m.cameraHeight
-        let open = model.mode == .gesture
-        let topRadius = m.sideBySide ? 32 * u : 0
-        let bottomRadius = (m.sideBySide ? 32 : 65) * u
-        let shape = UnevenRoundedRectangle(topLeadingRadius: topRadius, bottomLeadingRadius: bottomRadius,
-                                           bottomTrailingRadius: bottomRadius, topTrailingRadius: topRadius)
+        let radius: CGFloat = split ? 32 : 38
         ZStack(alignment: .top) {
-            // A soft burgundy light under the camera's rounded edge while
-            // someone is in the frame. Only its opacity breathes.
-            shape.fill(Palette.wine)
-                .shadow(color: Palette.wine.opacity(0.7), radius: 13 * u, y: 6 * u)
-                .opacity(model.glow ? (pulse ? 1 : 0.35) : 0)
-
-            ZStack(alignment: .bottomTrailing) {
-                Palette.wine
+            Palette.ink
+            if let light = model.pretendedPicture {
+                LinearGradient(colors: light ? [Color(white: 0.9), Color(white: 0.57)] :
+                    [Color(white: 0.29), Palette.ink], startPoint: .top, endPoint: .bottom)
+            } else {
                 CameraPreview(camera: model.capture.camera)
                     .opacity(model.cameraReady ? 1 : 0)
-                    .animation(.easeInOut(duration: 0.35), value: model.cameraReady)
+                    .animation(.easeInOut(duration: 0.22), value: model.cameraReady)
                     .allowsHitTesting(false)
-                if let light = model.pretendedPicture {      // Simulator screenshots only
-                    Color(white: light ? 0.9 : 0.15)
+            }
+            // A short, fixed scrim protects the white wordmark over a bright preview.
+            LinearGradient(stops: [.init(color: .black.opacity(0.76), location: 0),
+                                   .init(color: .black.opacity(0.74), location: 0.67),
+                                   .init(color: .clear, location: 1)], startPoint: .top, endPoint: .bottom)
+                .frame(height: safeTop + 112)
+                .allowsHitTesting(false)
+
+            if let problem = model.cameraProblem {
+                VStack(spacing: 12) {
+                    Text(problem).font(Typeface.font(17, weight: .semibold))
+                    if problem == "Нет доступа к камере" {
+                        Button("Открыть настройки") {
+                            if let url = URL(string: UIApplication.openSettingsURLString) { openURL(url) }
+                        }
+                        .buttonStyle(.borderedProminent)
+                        .tint(Palette.accent)
+                    } else if problem == "Камера недоступна" || problem == "Камера отключилась" {
+                        Button("Повторить", action: model.retryCamera)
+                            .buttonStyle(.borderedProminent)
+                            .tint(Palette.accent)
+                    }
                 }
-                // Front camera <-> back camera. The arrows turn half a circle
-                // on every change and come to rest looking the same.
-                Button(action: model.flipCamera) {
-                    IconView(icon: Icons.spin, width: 26 * u)
-                        .foregroundStyle(Palette.beige)
-                        .rotationEffect(.degrees(Double(model.cameraTurns) * 180))
-                        .animation(Motion.pick(.spring(response: 0.55, dampingFraction: 0.7), reduce: reduce),
-                                   value: model.cameraTurns)
-                        .frame(width: 44 * u, height: 44 * u)
-                        .background(Circle().fill(Palette.wine.opacity(0.78)))
-                        .contentShape(Circle())
-                }
-                .buttonStyle(PressStyle())
-                .accessibilityLabel("Сменить камеру")
+                .multilineTextAlignment(.center)
+                .foregroundStyle(.white)
+                .padding(14)
+                .background(.black.opacity(0.79), in: RoundedRectangle(cornerRadius: 18))
+                .padding(.horizontal, 22)
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                .accessibilityIdentifier("camera-status")
+            } else if !model.cameraReady && model.pretendedPicture == nil {
+                ProgressView().tint(.white)
+                    .accessibilityLabel("Подключаем камеру")
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+            }
+
+            HStack {
+                ToloWordmark().foregroundStyle(.white)
+                    .opacity(markOpacity)
+                    .launchTarget(.wordmark)
+                Spacer()
+                CircleAction(icon: "Ellipsis", label: "Меню", onCamera: true, action: menu)
+            }
+            .padding(.horizontal, 22)
+            .padding(.top, safeTop + 8)
+            .frame(maxWidth: .infinity, alignment: .leading)
+
+            CircleAction(icon: "SwitchCamera", label: "Сменить камеру", onCamera: true,
+                         angle: Double(model.cameraTurns) * 180, action: flip)
                 .accessibilityValue(model.cameraSide == .front ? "передняя" : "задняя")
-                .padding(.trailing, 22 * u)
-                .padding(.bottom, 22 * u)
-            }
-            .clipShape(shape)
+                .padding(.trailing, 20)
+                .padding(.bottom, 18)
+                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottomTrailing)
         }
-        .frame(width: m.cameraWidth, height: height)
-        .offset(x: m.sideBySide ? 24 * u : 0,
-                y: open || reduce ? (m.sideBySide ? m.headerHeight : 0) : -1.05 * height)
-        .opacity(reduce && !open ? 0 : 1)
-        .animation(Motion.pick(Motion.screen, reduce: reduce), value: model.mode)
-        .onChange(of: model.glow) { _, on in
-            if on && !reduce {
-                pulse = false
-                withAnimation(.easeInOut(duration: 1.5).repeatForever(autoreverses: true)) { pulse = true }
-            } else {
-                withAnimation(.easeInOut(duration: 0.5)) { pulse = on }
-            }
+        .frame(width: size.width, height: size.height)
+        .clipShape(UnevenRoundedRectangle(topLeadingRadius: split ? radius : 0, bottomLeadingRadius: radius,
+                                          bottomTrailingRadius: radius, topTrailingRadius: split ? radius : 0))
+        .contentShape(Rectangle())
+        .accessibilityIdentifier("gesture-camera")
+        .onChange(of: size, initial: true) { _, value in
+            model.capture.setView(aspect: value.width / max(1, value.height), bar: (safeTop + 60) / max(1, value.height))
         }
-        .onAppear { updatePreview(m) }
-        .onChange(of: m) { _, now in updatePreview(now) }
-        .accessibilityHidden(!open)
-    }
-
-    private func updatePreview(_ metrics: Metrics) {
-        let header = metrics.sideBySide ? 0 : metrics.top + 50 * metrics.u
-        model.capture.setView(aspect: metrics.cameraWidth / metrics.cameraHeight,
-                              bar: header / metrics.cameraHeight)
-    }
-}
-
-// MARK: messages
-
-/* A message bubble: the rounded body and its tail are one outline.
-
-   The measures are the designer's (icons/bubble.svg: a 177x40 body with
-   corners of 20 and a tail at the bottom corner), so a one-line bubble is
-   exactly that drawing, and a taller one keeps the same corner. The tail
-   reaches a little outside the bubble's own box: 1.4 to the side, 3.1 down. */
-struct BubbleShape: Shape {
-    var tailOnRight: Bool
-    var u: CGFloat
-
-    func path(in rect: CGRect) -> Path {
-        let w = rect.width, h = rect.height
-        let r = min(20 * u, h / 2, w / 2)
-        var p = Path()
-        p.move(to: CGPoint(x: r, y: 0))
-        p.addLine(to: CGPoint(x: w - r, y: 0))
-        p.addArc(center: CGPoint(x: w - r, y: r), radius: r, startAngle: .degrees(-90), endAngle: .degrees(0), clockwise: false)
-        // down the side to the tail, round its tip, and back along the bottom
-        p.addLine(to: CGPoint(x: w, y: max(r, h - 21 * u)))
-        p.addLine(to: CGPoint(x: w + 1.194 * u, y: h - 1.497 * u))
-        p.addCurve(to: CGPoint(x: w - 3.441 * u, y: h + 2.696 * u),
-                   control1: CGPoint(x: w + 1.351 * u, y: h + 1.064 * u),
-                   control2: CGPoint(x: w - 0.909 * u, y: h + 3.108 * u))
-        p.addLine(to: CGPoint(x: max(r, w - 20 * u), y: h))
-        p.addLine(to: CGPoint(x: r, y: h))
-        p.addArc(center: CGPoint(x: r, y: h - r), radius: r, startAngle: .degrees(90), endAngle: .degrees(180), clockwise: false)
-        p.addLine(to: CGPoint(x: 0, y: r))
-        p.addArc(center: CGPoint(x: r, y: r), radius: r, startAngle: .degrees(180), endAngle: .degrees(270), clockwise: false)
-        p.closeSubpath()
-        // drawn with the tail on the right; mirrored for the other side
-        var place = CGAffineTransform(translationX: rect.minX, y: rect.minY)
-        if !tailOnRight { place = place.translatedBy(x: w, y: 0).scaledBy(x: -1, y: 1) }
-        return p.applying(place)
     }
 }
 
 struct BubbleRow: View {
     let message: Message
-    @Environment(\.metrics) private var m
-    @Environment(\.accessibilityReduceMotion) private var reduce
+    let size: MessageSize
+    var compact = false
+    let open: (String) -> Void
 
     var body: some View {
-        let u = m.u
         let right = message.side == .right
+        let text = message.text
+        let shape = UnevenRoundedRectangle(topLeadingRadius: 26, bottomLeadingRadius: right ? 26 : 7,
+                                            bottomTrailingRadius: right ? 7 : 26, topTrailingRadius: 26)
         HStack(spacing: 0) {
-            if right { Spacer(minLength: 0) }
-            FlowLayout(spacing: 5.6 * u, lineHeight: 25 * u) {
-                ForEach(message.words) { word in
-                    Text(word.text)
-                        .font(Typeface.font(20 * u))
-                        // A word rises 6 points into place.
-                        .transition(AnyTransition.rise(6 * u, reduce: reduce))
+            if right { Spacer(minLength: 26) }
+            Button { open(text) } label: {
+                HStack(alignment: .center, spacing: 6) {
+                    if !text.isEmpty {
+                        Text(text).font(Typeface.font(CGFloat(size.rawValue), weight: right ? .semibold : .regular))
+                            .multilineTextAlignment(.leading)
+                            .lineLimit(compact ? 2 : nil)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
+                    if message.dots { ToloDots() }
                 }
-                if message.dots {
-                    DotsView()
-                        .padding(.leading, message.words.isEmpty ? 0 : 0.8 * u)
-                        .transition(AnyTransition.opacity)
-                }
+                .foregroundStyle(right ? .white : Palette.ink)
+                .padding(.horizontal, 18)
+                .padding(.vertical, 11)
+                .frame(minHeight: 44)
+                .background(right ? Palette.accent : Palette.incoming, in: shape)
+                .contentShape(shape)
             }
-            .padding(.horizontal, 20 * u)
-            .padding(.vertical, 7.5 * u)
-            .frame(minHeight: 40 * u)
-            .foregroundStyle(Palette.beige)
-            .background(BubbleShape(tailOnRight: right, u: u).fill(Palette.wine))
-            .frame(maxWidth: m.isPad ? min(m.width * 0.78, 560) : 295 * u,
-                   alignment: right ? .trailing : .leading)
-            if !right { Spacer(minLength: 0) }
+            .buttonStyle(PressStyle())
+            .disabled(text.isEmpty)
+            .accessibilityIdentifier("message")
+            .accessibilityLabel(text.isEmpty ? "Распознавание жеста" : text)
+            if !right { Spacer(minLength: 26) }
         }
-        .padding(right ? .trailing : .leading, right ? 44 * u : 42.5 * u)
-        .frame(width: m.width)
-        .accessibilityElement(children: .ignore)
-        .accessibilityLabel(message.text)
-        .accessibilityIdentifier("message")
+        .frame(maxWidth: 650)
     }
 }
 
-struct FeedView: View {
-    @State private var following = true
+struct ConversationFeed: View {
     @ObservedObject var model: ChatModel
-    let height: CGFloat
-    @Environment(\.metrics) private var m
-    @Environment(\.accessibilityReduceMotion) private var reduce
+    let open: (String) -> Void
 
     var body: some View {
-        let u = m.u
-        ScrollViewReader { proxy in
-            ScrollView(.vertical, showsIndicators: false) {
-                LazyVStack(spacing: 12 * u) {
-                    ForEach(model.messages) { message in
-                        BubbleRow(message: message)
-                            // A bubble grows out of its tail.
-                            .transition(AnyTransition.grow(from: message.side == .right ? .bottomTrailing : .bottomLeading,
-                                                           reduce: reduce))
+        ScrollViewReader { reader in
+            GeometryReader { geo in
+                ScrollView {
+                    VStack(spacing: 10) {
+                        Spacer(minLength: 6)
+                        if !model.messages.isEmpty {
+                            Text(Calendar.current.isDateInToday(model.chatDate) ? "Сегодня" :
+                                model.chatDate.formatted(.dateTime.day().month().locale(Locale(identifier: "ru_RU"))))
+                                .font(Typeface.font(16))
+                                .foregroundStyle(Palette.muted)
+                                .padding(.bottom, 10)
+                        }
+                        ForEach(model.messages) { message in
+                            BubbleRow(message: message, size: model.messageSize, open: open)
+                        }
+                        Color.clear.frame(height: 1).id("feed-end").accessibilityHidden(true)
+                    }
+                    .frame(minHeight: max(0, geo.size.height - 4))
+                    .padding(.horizontal, 21)
+                    .frame(maxWidth: .infinity)
+                }
+                .scrollDismissesKeyboard(.interactively)
+                .defaultScrollAnchor(.bottom)
+                .onChange(of: model.messages, initial: true) { _, _ in
+                    reader.scrollTo("feed-end", anchor: .bottom)
+                }
+            }
+        }
+        .accessibilityIdentifier("dialog-feed")
+    }
+}
+
+struct TextComposer: View {
+    @ObservedObject var model: ChatModel
+    let wantsKeyboard: Bool
+    let dismiss: () -> Void
+    @FocusState private var focused: Bool
+
+    var body: some View {
+        HStack(spacing: 10) {
+            CircleAction(icon: "ChevronDown", label: "Свернуть ввод", action: dismiss)
+            TextField("Ответить", text: Binding(get: { model.typedDraft }, set: model.keyboardWrote))
+                .font(Typeface.font(19))
+                .foregroundStyle(Palette.ink)
+                .padding(.horizontal, 16)
+                .frame(minHeight: 52)
+                .background(Palette.incoming, in: Capsule())
+                .overlay { Capsule().strokeBorder(focused ? Palette.ink : .clear, lineWidth: 2) }
+                .focused($focused)
+                .submitLabel(.send)
+                .onSubmit(model.sendTyped)
+                .accessibilityLabel("Ваше сообщение")
+                .accessibilityIdentifier("message-input")
+            Button(action: model.sendTyped) {
+                ToloIcon(name: "ArrowUp")
+                    .foregroundStyle(.white)
+                    .frame(width: 52, height: 52)
+                    .background(Palette.accent, in: Circle())
+            }
+            .buttonStyle(PressStyle())
+            .disabled(model.typedDraft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+            .opacity(model.typedDraft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? 0.53 : 1)
+            .accessibilityLabel("Отправить")
+            .accessibilityIdentifier("send-text")
+        }
+        .padding(.horizontal, 16)
+        .frame(maxWidth: 680)
+        .task(id: wantsKeyboard) {
+            if wantsKeyboard {
+                await Task.yield()
+                guard !Task.isCancelled else { return }
+            }
+            focused = wantsKeyboard
+        }
+    }
+}
+
+struct VoiceScreen: View {
+    @ObservedObject var model: ChatModel
+    let bottomPadding: CGFloat
+    @Environment(\.openURL) private var openURL
+
+    var body: some View {
+        GeometryReader { geo in
+            VStack(alignment: .leading, spacing: 12) {
+                HStack(alignment: .top) {
+                    Text(model.voicePaused ? "Пауза" : "Слушаю")
+                        .font(Typeface.font(48, relativeTo: .largeTitle, weight: .bold))
+                        .accessibilityAddTraits(.isHeader)
+                    Spacer(minLength: 8)
+                    CircleAction(icon: "X", label: "Отменить запись", filled: true, action: model.cancelVoice)
+                }
+                Spacer(minLength: 0)
+                VoiceWave(level: model.audioLevel, paused: model.voicePaused)
+                    .frame(height: min(178, max(34, geo.size.height * 0.25)))
+                Spacer(minLength: 0)
+                if let failure = model.voiceProblem {
+                    Text(failure).font(Typeface.font(18))
+                    if failure.hasPrefix("Разрешите") {
+                        Button("Открыть настройки") {
+                            if let url = URL(string: UIApplication.openSettingsURLString) { openURL(url) }
+                        }.buttonStyle(.bordered)
                     }
                 }
-                .padding(.top, (m.isPad ? 24 : 53) * u)
-                .padding(.bottom, 18 * u)
-                .frame(width: m.width)
-                Color.clear.frame(height: 1).id("end")
-                    .onAppear { following = true }
-                    .onDisappear { following = false }
-            }
-            // With the keyboard up: a swipe down the messages puts it away...
-            .scrollDismissesKeyboard(.interactively)
-            .onChange(of: model.messages) { _, _ in
-                if following {
-                    withAnimation(Motion.pick(Motion.soft, reduce: reduce)) { proxy.scrollTo("end", anchor: .bottom) }
+                if !model.voiceDraft.isEmpty {
+                    ScrollView {
+                        Text(model.voiceDraft)
+                            .font(Typeface.font(46, relativeTo: .largeTitle, weight: .semibold))
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                            .textSelection(.enabled)
+                            .accessibilityIdentifier("voice-draft")
+                    }
+                    .frame(minHeight: 56, maxHeight: max(60, geo.size.height * 0.23))
                 }
+                ViewThatFits(in: .horizontal) {
+                    HStack(spacing: 6) { pause; send }
+                    VStack(spacing: 6) { pause; send }
+                }
+                .padding(5)
+                .background(.black.opacity(0.32), in: RoundedRectangle(cornerRadius: 42))
+                .overlay { RoundedRectangle(cornerRadius: 42).strokeBorder(.white.opacity(0.22)) }
             }
-            .onChange(of: height) { _, _ in
-                proxy.scrollTo("end", anchor: .bottom)
-            }
+            .padding(.horizontal, 21)
+            .padding(.top, 8)
+            .padding(.bottom, bottomPadding)
+            .frame(maxWidth: 670)
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
         }
-        // ...and so does a tap anywhere on them.
-        .contentShape(Rectangle())
-        .onTapGesture { model.closeKeys() }
-        // Messages dissolve into the edges instead of being cut off.
-        .mask(LinearGradient(stops: [
-            .init(color: .clear, location: 0),
-            .init(color: .black, location: min(0.5, 18 * u / max(1, height))),
-            .init(color: .black, location: max(0.5, 1 - 14 * u / max(1, height))),
-            .init(color: .clear, location: 1),
-        ], startPoint: .top, endPoint: .bottom))
+        .foregroundStyle(.white)
+        .background(Palette.accent.ignoresSafeArea())
+    }
+
+    private var pause: some View {
+        Button {
+            if model.voicePaused { model.resumeVoice() } else { model.pauseVoice() }
+        } label: {
+            Label {
+                Text(model.voicePaused ? "Продолжить" : "Пауза")
+            } icon: { ToloIcon(name: model.voicePaused ? "Play" : "Pause", size: 20) }
+            .font(Typeface.font(17, weight: .semibold))
+            .fixedSize(horizontal: true, vertical: false)
+            .padding(.horizontal, 12)
+            .frame(maxWidth: .infinity, minHeight: 55)
+        }
+        .buttonStyle(PressStyle())
+    }
+
+    private var send: some View {
+        Button(action: model.sendVoice) {
+            HStack(spacing: 8) {
+                ToloIcon(name: "ArrowUp", size: 20)
+                Text("Отправить").font(Typeface.font(19, weight: .semibold))
+            }
+                .fixedSize(horizontal: true, vertical: false)
+                .padding(.horizontal, 22)
+                .frame(maxWidth: .infinity, minHeight: 58)
+                .foregroundStyle(Palette.ink)
+                .background(.white, in: Capsule())
+        }
+        .buttonStyle(PressStyle())
+        .disabled(model.voiceDraft.isEmpty)
+        .opacity(model.voiceDraft.isEmpty ? 0.55 : 1)
+        .accessibilityIdentifier("send-voice")
     }
 }
 
-// MARK: keyboard
-
-/* What the keyboard types into. It is not shown: the text appears in the
-   chat as it is typed (ChatModel.keyboardWrote). Return sends.
-
-   The field belongs to the keyboard: the app reads it and never writes text
-   back into it. The one thing the app does is empty it, after a message is
-   sent. (Typed spaces used to get lost. Two things were changed at once -
-   the app stopped writing its own copy of the text back on screen updates,
-   and smart insert/delete was switched off - and the UI test that types
-   "2468 1357" has passed since.) */
-struct KeyboardInput: UIViewRepresentable {
+struct LargeMessageScreen: View {
     @ObservedObject var model: ChatModel
+    let text: String
+    let close: () -> Void
 
-    func makeCoordinator() -> Coordinator { Coordinator(model) }
-
-    func makeUIView(context: Context) -> UITextView {
-        let view = UITextView()
-        view.backgroundColor = .clear
-        view.textColor = .clear
-        view.tintColor = .clear                          // no caret
-        view.returnKeyType = .send
-        view.autocapitalizationType = .sentences
-        view.smartInsertDeleteType = .no                 // spaces are the typist's business
-        view.isScrollEnabled = false
-        view.delegate = context.coordinator
-        view.accessibilityLabel = "Сообщение"
-        view.accessibilityIdentifier = "message-input"
-        return view
-    }
-
-    func updateUIView(_ view: UITextView, context: Context) {
-        if context.coordinator.cleared != model.fieldCleared {
-            context.coordinator.cleared = model.fieldCleared
-            if !view.text.isEmpty { view.text = "" }
-        }
-        let wanted = model.mode == .keys
-        if wanted && !view.isFirstResponder {
-            DispatchQueue.main.async { if self.model.mode == .keys { view.becomeFirstResponder() } }
-        } else if !wanted && view.isFirstResponder {
-            view.resignFirstResponder()
-        }
-    }
-
-    final class Coordinator: NSObject, UITextViewDelegate {
-        let model: ChatModel
-        var cleared = 0
-
-        init(_ model: ChatModel) { self.model = model }
-
-        func textViewDidChange(_ view: UITextView) {
-            model.keyboardWrote(view.text)
-        }
-
-        func textView(_ view: UITextView, shouldChangeTextIn range: NSRange, replacementText text: String) -> Bool {
-            if text == "\n" {
-                model.sendTyped()
-                cleared = model.fieldCleared
-                view.text = ""
-                return false
+    var body: some View {
+        VStack(spacing: 12) {
+            HStack {
+                ToloWordmark()
+                Spacer()
+                CircleAction(icon: "X", label: "Закрыть реплику", action: close)
             }
-            let current = view.text ?? ""
-            guard let replacement = Range(range, in: current) else { return false }
-            if current.replacingCharacters(in: replacement, with: text).count > 4000 {
-                model.problem = "Сообщение может содержать до 4000 символов."
-                return false
+            .padding(.horizontal, 22)
+            GeometryReader { geo in
+                ScrollView {
+                    Text(text)
+                        .font(Typeface.font(52, relativeTo: .largeTitle, weight: .bold))
+                        .textSelection(.enabled)
+                        .frame(maxWidth: 690, minHeight: geo.size.height, alignment: .center)
+                        .frame(maxWidth: .infinity)
+                        .padding(.horizontal, 22)
+                        .accessibilityIdentifier("large-message")
+                }
             }
-            return true
+            Button {
+                model.speaker.stop()
+                if !Launch.noAudio { model.speaker.say(text, force: true) }
+            } label: {
+                HStack(spacing: 10) {
+                    ToloIcon(name: "Volume2", size: 22)
+                    Text("Озвучить").font(Typeface.font(21, weight: .semibold))
+                }
+                .foregroundStyle(.white)
+                .frame(maxWidth: 630, minHeight: 64)
+                .background(Palette.accent, in: Capsule())
+            }
+            .buttonStyle(PressStyle())
+            .disabled(!model.speechAvailable)
+            .opacity(model.speechAvailable ? 1 : 0.55)
+            .accessibilityHint(model.speechAvailable ? "" : "На устройстве нет русского голоса")
+            .padding(.horizontal, 20)
+            .padding(.bottom, 6)
         }
-
-        /* The keyboard went away by itself (swiped down): leave the mode too. */
-        func textViewDidEndEditing(_ view: UITextView) {
-            model.closeKeys()
-        }
+        .padding(.top, 8)
+        .foregroundStyle(Palette.ink)
+        .background(Palette.paper.ignoresSafeArea())
+        .accessibilityAddTraits(.isModal)
     }
 }

@@ -351,12 +351,19 @@ final class DrawingTests: XCTestCase {
         XCTAssertEqual(Icons.close.parts[0].stroke ?? 0, 2.33333, accuracy: 0.0001)
     }
 
-    func testSpringSettlesOnItsTarget() {
-        var spring = StepSpring(0, damping: 0.85, response: 0.45)
-        spring.target = 3
-        for _ in 0..<240 { spring.step(1.0 / 60) }
-        XCTAssertEqual(spring.value, 3)
-        XCTAssertTrue(spring.settled)
+    func testConversationPanelHasTwoRisesAndStops() {
+        XCTAssertEqual(Motion.panelRise(at: 239), 0)
+        XCTAssertEqual(Motion.panelRise(at: 421), -16)
+        XCTAssertEqual(Motion.panelRise(at: 690), 0)
+        XCTAssertEqual(Motion.panelRise(at: 875), -9)
+        XCTAssertEqual(Motion.panelRise(at: 1080), 0)
+    }
+
+    func testDialogueDragRequiresVerticalMovementInTheExpectedDirection() {
+        XCTAssertEqual(Motion.verticalDistance(CGSize(width: 8, height: -60), opening: true), 60)
+        XCTAssertEqual(Motion.verticalDistance(CGSize(width: 55, height: -60), opening: true), 0)
+        XCTAssertEqual(Motion.verticalDistance(CGSize(width: 0, height: -60), opening: false), 0)
+        XCTAssertEqual(Motion.verticalDistance(CGSize(width: 0, height: 60), opening: false), 60)
     }
 }
 

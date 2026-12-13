@@ -1,332 +1,259 @@
 import SwiftUI
-import UIKit
 
-/* The history screen: a drum of chats, like the time picker in iOS.
-   Oldest at the top, the open chat among them; a tap on a chat opens it. */
+enum ConversationOverlay: Equatable {
+    case menu, history, settings, voices, help
+    case message(String)
 
-/* A spring that can be stepped by hand - for the drum, whose position is
-   dragged, thrown and then has to settle on a row. (Everything else in the
-   app moves on SwiftUI's own springs.) */
-struct StepSpring {
-    var value: CGFloat
-    var target: CGFloat
-    var velocity: CGFloat = 0
-    let stiffness: CGFloat
-    let friction: CGFloat
-    let precision: CGFloat
-
-    init(_ value: CGFloat, damping: CGFloat = 1, response: CGFloat = 0.4, precision: CGFloat = 0.001) {
-        self.value = value
-        target = value
-        let omega = 2 * .pi / response           // natural frequency, unit mass
-        stiffness = omega * omega
-        friction = 2 * damping * omega
-        self.precision = precision
-    }
-
-    var settled: Bool {
-        abs(target - value) < precision && abs(velocity) < precision * 10
-    }
-
-    mutating func step(_ dt: CGFloat) {
-        // Fixed sub-steps: identical motion at 60 Hz and at 120 Hz.
-        let h: CGFloat = 1 / 240
-        var left = dt
-        while left > 1e-6 {
-            let s = min(h, left)
-            let force = -stiffness * (value - target) - friction * velocity
-            velocity += force * s
-            value += velocity * s
-            left -= h
+    var heading: String {
+        switch self {
+        case .menu: return "Меню"
+        case .history: return "История"
+        case .settings: return "Настройки"
+        case .voices: return "Голос"
+        case .help: return "Как общаться"
+        case .message: return ""
         }
-        if settled {
-            value = target
-            velocity = 0
+    }
+
+    var parent: ConversationOverlay? {
+        switch self {
+        case .menu, .message: return nil
+        case .voices: return .settings
+        case .history, .settings, .help: return .menu
         }
     }
 }
 
-final class WheelModel: NSObject, ObservableObject {
-    struct Row: Identifiable {
-        let id = UUID()
-        var name: String
-        var grow: CGFloat                        // 0 just inserted ... 1 full size
-    }
-
-    static let step: CGFloat = 43                // mockup points between rows
-
-    @Published private(set) var rows: [Row] = []
-    @Published private(set) var position: CGFloat = 0
-
-    var reduceMotion = false
-    private var pos = StepSpring(0, damping: 0.85, response: 0.45)
-    private var growing: [(id: UUID, spring: StepSpring, done: () -> Void)] = []
-    private var link: CADisplayLink?
-    private var last: CFTimeInterval = 0
-
-    var centre: Int {
-        max(0, min(rows.count - 1, Int(pos.value.rounded())))
-    }
-
-    func build(_ names: [String], current: Int) {
-        rows = names.map { Row(name: $0, grow: 1) }
-        growing.removeAll()
-        pos.value = CGFloat(current)
-        pos.target = CGFloat(current)
-        pos.velocity = 0
-        position = pos.value
-    }
-
-    /* While a finger holds the drum. */
-    func hold(at value: CGFloat) {
-        pos.value = value
-        pos.target = value
-        pos.velocity = 0
-        position = value
-    }
-
-    func go(_ index: Int, velocity: CGFloat = 0) {
-        let target = CGFloat(max(0, min(rows.count - 1, index)))
-        pos.target = target
-        if reduceMotion {
-            pos.value = target
-            pos.velocity = 0
-            position = target
-            return
-        }
-        pos.velocity += velocity
-        run()
-    }
-
-    /* A new chat opens up in the middle of the wheel, pushing the rest apart. */
-    func insert(_ name: String, at index: Int, done: @escaping () -> Void) {
-        let i = max(0, min(rows.count, index))
-        let row = Row(name: name, grow: reduceMotion ? 1 : 0)
-        rows.insert(row, at: i)
-        go(i)
-        if reduceMotion {
-            done()
-            return
-        }
-        var spring = StepSpring(0, damping: 0.7, response: 0.45)
-        spring.target = 1
-        growing.append((row.id, spring, done))
-        run()
-    }
-
-    private func run() {
-        guard link == nil else { return }
-        last = 0
-        let l = CADisplayLink(target: self, selector: #selector(tick(_:)))
-        l.add(to: .main, forMode: .common)
-        link = l
-    }
-
-    @objc private func tick(_ l: CADisplayLink) {
-        // Clamped: after a stall motion must catch up smoothly, not teleport.
-        let dt = last == 0 ? 1.0 / 60 : min(max(l.timestamp - last, 0), 1.0 / 30)
-        last = l.timestamp
-        pos.step(CGFloat(dt))
-        position = pos.value
-        var finished: [() -> Void] = []
-        for i in growing.indices {
-            growing[i].spring.step(CGFloat(dt))
-            if let r = rows.firstIndex(where: { $0.id == growing[i].id }) {
-                rows[r].grow = clamp01(growing[i].spring.value)
-            }
-            if growing[i].spring.settled { finished.append(growing[i].done) }
-        }
-        growing.removeAll { $0.spring.settled }
-        if pos.settled && growing.isEmpty {
-            link?.invalidate()
-            link = nil
-        }
-        finished.forEach { $0() }
-    }
-}
-
-struct WheelView: View {
-    @ObservedObject var wheel: WheelModel
-    let onChoose: (Int) -> Void
-    @Environment(\.metrics) private var m
-    @Environment(\.accessibilityReduceMotion) private var reduce
-
-    @State private var dragStart: CGFloat? = nil
-    @State private var dragVelocity: CGFloat = 0
-    @State private var lastY: CGFloat = 0
-    @State private var lastTime = Date()
-    @State private var moved: CGFloat = 0
-
-    var body: some View {
-        let u = m.u
-        GeometryReader { geo in
-            ZStack {
-                ForEach(placed) { row in
-                    Text(row.name)
-                        .font(Typeface.font(38 * u))
-                        .lineLimit(1)
-                        .minimumScaleFactor(0.5)             // a long name is made smaller, not cut
-                        .frame(width: m.width - 40 * u, height: 48 * u)
-                        .scaleEffect(row.scale)
-                        .rotation3DEffect(.degrees(row.tilt), axis: (x: 1, y: 0, z: 0), perspective: 0.56)
-                        .offset(y: row.y * u)
-                        .opacity(row.alpha)
-                        .accessibilityAddTraits(row.selected ? [.isButton, .isSelected] : .isButton)
-                        .accessibilityAction {
-                            if let index = wheel.rows.firstIndex(where: { $0.id == row.id }) { onChoose(index) }
-                        }
-                }
-            }
-            .frame(width: geo.size.width, height: geo.size.height)
-            .foregroundStyle(Palette.wine)
-            .contentShape(Rectangle())
-            .gesture(drag(height: geo.size.height))
-        }
-        .clipped()
-    }
-
-    private struct Placed: Identifiable {
-        let id: UUID
-        let name: String
-        let y: CGFloat
-        let scale: CGFloat
-        let tilt: Double
-        let alpha: Double
-        let selected: Bool
-    }
-
-    /* Every row by its distance from the centre: size, opacity and tilt all follow from it. */
-    private var placed: [Placed] {
-        var out: [Placed] = []
-        var at: CGFloat = 0                      // rows before this one, counting a growing row in part
-        for r in wheel.rows {
-            let d = at + (r.grow - 1) / 2 - wheel.position
-            at += r.grow
-            let ad = abs(d)
-            // 38 pt in the centre, 30 pt one row away, smaller and fainter beyond
-            let size: CGFloat = ad <= 1 ? 38 - 8 * ad : max(16, 30 - 6 * (ad - 1))
-            let alpha: CGFloat = ad <= 1 ? 1 - 0.3 * ad : max(0, 0.7 - 0.4 * (ad - 1))
-            let tilt: CGFloat = reduce ? 0 : max(-62, min(62, -d * 16))
-            let y: CGFloat = d * WheelModel.step * (1 - 0.03 * min(ad, 3))
-            if alpha * r.grow > 0.01 {
-                out.append(Placed(id: r.id, name: r.name, y: y, scale: size / 38 * (0.6 + 0.4 * r.grow),
-                                  tilt: Double(tilt), alpha: Double(alpha * r.grow), selected: ad < 0.5))
-            }
-        }
-        return out
-    }
-
-    /* Drag with inertia, then settle softly on a row. Past either end the
-       list resists, like a rubber band. A touch that does not move is a tap. */
-    private func drag(height: CGFloat) -> some Gesture {
-        let unit = WheelModel.step * m.u
-        return DragGesture(minimumDistance: 0)
-            .onChanged { value in
-                if dragStart == nil {
-                    dragStart = wheel.position
-                    dragVelocity = 0
-                    moved = 0
-                    lastY = value.location.y
-                    lastTime = value.time
-                    wheel.hold(at: wheel.position)
-                }
-                let dy = value.translation.height
-                moved = max(moved, abs(dy))
-                var p = (dragStart ?? 0) - dy / unit
-                let top = CGFloat(max(0, wheel.rows.count - 1))
-                if p < 0 { p *= 0.35 } else if p > top { p = top + (p - top) * 0.35 }
-                let dt = max(0.001, value.time.timeIntervalSince(lastTime))
-                let v = -(value.location.y - lastY) / unit / CGFloat(dt)
-                dragVelocity = dragVelocity + (v - dragVelocity) * 0.5
-                lastY = value.location.y
-                lastTime = value.time
-                wheel.hold(at: p)
-            }
-            .onEnded { value in
-                defer { dragStart = nil }
-                if moved < 6 * m.u {
-                    let off = Int(((value.location.y - height / 2) / unit).rounded())
-                    let i = max(0, min(wheel.rows.count - 1, wheel.centre + off))
-                    if off == 0 { onChoose(i) } else { wheel.go(i) }
-                    return
-                }
-                let target = Int((wheel.position + dragVelocity * 0.22).rounded())
-                wheel.go(target, velocity: reduce ? 0 : dragVelocity)
-            }
-    }
-}
-
-struct HistoryScreen: View {
+struct ConversationSheet: View {
     @ObservedObject var model: ChatModel
-    @StateObject private var wheel = WheelModel()
-    @Environment(\.metrics) private var m
-    @Environment(\.accessibilityReduceMotion) private var reduce
+    let overlay: ConversationOverlay
+    let height: CGFloat
+    let navigate: (ConversationOverlay?) -> Void
+    let newChat: () -> Void
+    let selectChat: (UUID) -> Void
+    @State private var query = ""
 
     var body: some View {
-        let u = m.u
-        ZStack(alignment: .topLeading) {
-            Palette.beige
-
-            // «+» turns a quarter; the new chat unfolds in the wheel, then opens.
-            Button(action: add) {
-                IconView(icon: Icons.plus, width: 32 * u)
-                    .rotationEffect(.degrees(Double(model.plusTurns) * 90))
-                    .animation(Motion.pick(Motion.bouncy, reduce: reduce), value: model.plusTurns)
-                    .frame(width: 44 * u, height: 44 * u)
-                    .contentShape(Rectangle())
+        VStack(alignment: .leading, spacing: 15) {
+            HStack(alignment: .top) {
+                Text(overlay.heading)
+                    .font(Typeface.font(34, relativeTo: .largeTitle, weight: .bold))
+                    .accessibilityAddTraits(.isHeader)
+                Spacer(minLength: 10)
+                CircleAction(icon: overlay.parent == nil ? "X" : "ArrowLeft",
+                             label: overlay.parent == nil ? "Закрыть меню" : "Назад") {
+                    navigate(overlay.parent)
+                }
             }
-            .buttonStyle(PressStyle())
-            .accessibilityLabel("Новый чат")
-            .accessibilityIdentifier("new-chat")
-            .place(x: 32 * u, y: m.top + 6 * u, width: 44 * u, height: 44 * u)
 
-            Text("История")
-                .font(Typeface.font(20 * u))
-                .place(x: 80 * u, y: m.top + 12 * u, width: m.width - 160 * u, height: 32 * u)
-                .accessibilityAddTraits(.isHeader)
-
-            Button(action: model.closeHistory) {
-                IconView(icon: Icons.close, width: 32 * u)
-                    .rotationEffect(.degrees(Double(model.closeTurns) * 90))
-                    .animation(Motion.pick(Motion.bouncy, reduce: reduce), value: model.closeTurns)
-                    .frame(width: 44 * u, height: 44 * u)
-                    .contentShape(Rectangle())
+            ScrollView {
+                VStack(alignment: .leading, spacing: 0) {
+                    switch overlay {
+                    case .menu: menu
+                    case .history: history
+                    case .settings: settings
+                    case .voices: voices
+                    case .help: help
+                    case .message: EmptyView()
+                    }
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
             }
-            .buttonStyle(PressStyle())
-            .accessibilityLabel("Вернуться в чат")
-            .place(x: m.width - 76 * u, y: m.top + 6 * u, width: 44 * u, height: 44 * u)
-
-            WheelView(wheel: wheel, onChoose: model.openChat)
-                .accessibilityIdentifier("chats")
-                .place(x: 0, y: m.top + 70 * u, width: m.width,
-                       height: max(0, m.height - m.top - m.bottom - 140 * u))
-
-            // Required by the licences of the models. Plain text on purpose.
-            Text("Модели: SignFlow-R · SberDevices, hukenovs/slovo · S3D · ai-forever/easy_sign · CC BY-SA 4.0")
-                .golos(11, line: 15, u: u)
-                .multilineTextAlignment(.center)
-                .foregroundStyle(Palette.wine.opacity(0.5))
-                .frame(width: m.width - 48 * u)
-                .frame(maxHeight: .infinity, alignment: .bottom)
-                .padding(.bottom, m.bottom + 14 * u)
-                .offset(x: 24 * u)
-                .allowsHitTesting(false)
+            .scrollBounceBehavior(.basedOnSize)
+            .scrollDismissesKeyboard(.interactively)
+            .frame(maxHeight: min(max(90, height - 122), panelHeight))
         }
-        .foregroundStyle(Palette.wine)
-        .frame(width: m.width, height: m.height)
-
-        .onAppear {
-            wheel.reduceMotion = reduce
-            wheel.build(model.chatTitles, current: model.current)
+        .padding(.horizontal, 22)
+        .padding(.top, 22)
+        .padding(.bottom, 14)
+        .frame(maxWidth: 570)
+        .foregroundStyle(Palette.ink)
+        .background {
+            UnevenRoundedRectangle(topLeadingRadius: 40, topTrailingRadius: 40)
+                .fill(Palette.paper)
+                .ignoresSafeArea(edges: .bottom)
         }
-        .onChange(of: model.historyOpen) { _, open in
-            wheel.reduceMotion = reduce
-            if open { wheel.build(model.chatTitles, current: model.current) }
+        .accessibilityAddTraits(.isModal)
+        .onChange(of: overlay) { _, next in
+            if next != .history { query = "" }
         }
     }
 
-    private func add() {
-        guard let i = model.addChat() else { return }
-        wheel.insert(ChatTitle.new, at: i) { model.chatAdded(i) }
+    private var panelHeight: CGFloat {
+        switch overlay {
+        case .menu: return 263
+        case .history: return min(470, 68 + 65 * CGFloat(max(2, filtered.count)))
+        case .settings: return 420
+        case .voices: return 300
+        case .help: return 510
+        case .message: return 0
+        }
+    }
+
+    private var menu: some View {
+        Group {
+            row("Новый диалог", icon: "Plus", action: newChat)
+                .accessibilityIdentifier("new-chat")
+            row("История", icon: "History") { navigate(.history) }
+            row("Настройки", icon: "Settings") { navigate(.settings) }
+            row("Как общаться", icon: "CircleHelp") { navigate(.help) }
+        }
+    }
+
+    private var filtered: [StoredChat] {
+        let term = query.trimmingCharacters(in: .whitespacesAndNewlines)
+        return model.chats.reversed().filter { chat in
+            guard !chat.isEmpty || model.hasDraft(in: chat.id) else { return false }
+            return term.isEmpty || chat.title.localizedCaseInsensitiveContains(term) ||
+                chat.lines.contains { $0.text.localizedCaseInsensitiveContains(term) }
+        }
+    }
+
+    private var history: some View {
+        Group {
+            TextField("Поиск по истории", text: $query)
+                .font(Typeface.font(18))
+                .padding(.horizontal, 15)
+                .frame(minHeight: 52)
+                .background(Palette.incoming, in: Capsule())
+                .padding(.bottom, 16)
+                .accessibilityIdentifier("history-search")
+            if filtered.isEmpty {
+                Text(query.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? "Здесь будут завершённые диалоги" : "Ничего не найдено")
+                    .font(Typeface.font(16))
+                    .foregroundStyle(Palette.muted)
+                    .padding(.vertical, 16)
+            } else {
+                ForEach(filtered) { item in
+                    row(item.title, icon: "MessageCircle") { selectChat(item.id) }
+                }
+            }
+        }
+    }
+
+    private var settings: some View {
+        Group {
+            toggle("Озвучивать перевод", icon: "Volume2", isOn: Binding(
+                get: { model.sound }, set: { if model.sound != $0 { model.toggleSound() } }))
+            toggle("Только на устройстве", icon: "Smartphone", isOn: Binding(
+                get: { model.localOnly }, set: model.setLocalOnly))
+            row("Голос", icon: "AudioLines", detail: model.voice.spokenName) { navigate(.voices) }
+
+            Text("Размер реплик").font(Typeface.font(18)).padding(.top, 18).padding(.bottom, 10)
+            HStack(spacing: 0) {
+                ForEach(MessageSize.allCases, id: \.rawValue) { size in
+                    Button { model.chooseMessageSize(size) } label: {
+                        Text("А").font(Typeface.font(CGFloat(size.rawValue), weight: .semibold))
+                            .foregroundStyle(size == model.messageSize ? .white : Palette.ink)
+                            .frame(maxWidth: .infinity, minHeight: 44)
+                            .background(size == model.messageSize ? Palette.accent : .clear, in: Capsule())
+                    }
+                    .buttonStyle(PressStyle())
+                    .accessibilityLabel(size.name + " размер реплик")
+                    .accessibilityAddTraits(size == model.messageSize ? .isSelected : [])
+                }
+            }
+            .padding(4)
+            .background(Palette.incoming, in: Capsule())
+            Text("Моя семья").font(Typeface.font(CGFloat(model.messageSize.rawValue)))
+                .frame(maxWidth: .infinity)
+                .padding(.vertical, 12)
+                .accessibilityHidden(true)
+            row("Как общаться", icon: "CircleHelp") { navigate(.help) }
+        }
+    }
+
+    private var voices: some View {
+        Group {
+            ForEach(Speaker.Voice.allCases, id: \.rawValue) { voice in
+                row(voice.spokenName, icon: "AudioLines", selected: voice == model.voice, choice: true) {
+                    model.chooseVoice(voice)
+                }
+            }
+            Button {
+                model.speaker.stop()
+                if !Launch.noAudio { model.speaker.say("Здравствуйте! Это ТОЛО.", force: true) }
+            } label: {
+                HStack(spacing: 9) {
+                    ToloIcon(name: "Volume2")
+                    Text("Послушать").font(Typeface.font(19, weight: .semibold))
+                }
+                .foregroundStyle(.white)
+                .frame(maxWidth: .infinity, minHeight: 62)
+                .background(Palette.accent, in: Capsule())
+            }
+            .buttonStyle(PressStyle())
+            .disabled(!model.speechAvailable)
+            .opacity(model.speechAvailable ? 1 : 0.55)
+            .padding(.top, 14)
+            if !Speaker.hasVoice(model.voice) {
+                Text(model.speechAvailable
+                     ? "Этот голос не установлен. Будет использован доступный русский голос."
+                     : "На устройстве нет русского голоса.")
+                    .font(Typeface.font(16))
+                    .foregroundStyle(Palette.muted)
+                    .padding(.top, 10)
+            }
+        }
+    }
+
+    private var help: some View {
+        VStack(alignment: .leading, spacing: 18) {
+            helpItem("Жесты", "Держите лицо и руки в кадре. Между жестами делайте паузу.")
+            helpItem("Переписка", "Нажмите на полоску или смахните панель вверх, чтобы раскрыть переписку.")
+            helpItem("Голос", "Дайте собеседнику ответить. Проверьте текст и нажмите «Отправить».")
+            helpItem("Текст", "Напишите ответ. Нажмите на реплику, чтобы показать её крупно и озвучить.")
+            Link("Модель easy_sign · ai-forever · CC BY-SA 4.0", destination: URL(string: "https://github.com/ai-forever/easy_sign")!)
+                .font(Typeface.font(15))
+                .foregroundStyle(Palette.accent)
+        }
+        .padding(.top, 4)
+    }
+
+    private func helpItem(_ title: String, _ detail: String) -> some View {
+        VStack(alignment: .leading, spacing: 3) {
+            Text(title).font(Typeface.font(18, weight: .bold))
+                .accessibilityAddTraits(.isHeader)
+            Text(detail).font(Typeface.font(18))
+        }
+    }
+
+    private func row(_ title: String, icon: String, detail: String? = nil,
+                     selected: Bool = false, choice: Bool = false, action: @escaping () -> Void) -> some View {
+        VStack(spacing: 0) {
+            Divider()
+            Button(action: action) {
+                HStack(spacing: 14) {
+                    ToloIcon(name: icon, size: 22)
+                    Text(title).font(Typeface.font(19)).frame(maxWidth: .infinity, alignment: .leading)
+                    if let detail { Text(detail).font(Typeface.font(17)).foregroundStyle(Palette.muted) }
+                    if !choice || selected {
+                        ToloIcon(name: selected ? "Check" : "ChevronRight", size: 21)
+                            .foregroundStyle(Palette.muted)
+                    }
+                }
+                .foregroundStyle(Palette.ink)
+                .padding(.vertical, 12)
+                .frame(minHeight: 63)
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .accessibilityAddTraits(selected ? .isSelected : [])
+        }
+    }
+
+    private func toggle(_ title: String, icon: String, isOn: Binding<Bool>) -> some View {
+        VStack(spacing: 0) {
+            Divider()
+            Toggle(isOn: isOn) {
+                HStack(spacing: 14) {
+                    ToloIcon(name: icon, size: 22)
+                    Text(title).font(Typeface.font(19))
+                }
+            }
+            .tint(Palette.accent)
+            .padding(.vertical, 12)
+            .frame(minHeight: 63)
+        }
     }
 }
