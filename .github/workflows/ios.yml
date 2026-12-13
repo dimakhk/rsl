@@ -5,7 +5,7 @@
 #
 # Запускается только:
 #   - кнопкой «Run workflow» на вкладке Actions;
-#   - при отправке в ветку ios изменений в папке swift/.
+#   - при отправке в ветку ios или tolo-ipad-27 изменений в папке swift/.
 # На изменения в main сборка не идёт.
 
 name: iOS app (.ipa)
@@ -13,7 +13,7 @@ name: iOS app (.ipa)
 on:
   workflow_dispatch:
   push:
-    branches: [ios]
+    branches: [ios, tolo-ipad-27]
     paths:
       - "swift/**"
       - "server.json"
@@ -29,7 +29,7 @@ concurrency:
 jobs:
   build:
     name: Test, screenshots, re-signable .ipa
-    runs-on: macos-26-intel
+    runs-on: macos-26
     timeout-minutes: 60
 
     steps:
@@ -97,8 +97,14 @@ jobs:
           echo "### RSL.ipa готов" >> "$GITHUB_STEP_SUMMARY"
           if [ "$cloud_build" = true ] || [ -f "Payload/RSL.app/cloud-token.txt" ]; then
             printf '%s\n' "$RSL_DEMO_RECIPIENT" > "$RUNNER_TEMP/rsl-recipient.pem"
+            recipients=("$RUNNER_TEMP/rsl-recipient.pem")
+            # Also deliver this iPad edition to the project owner's local PC.
+            # Only the public certificate is checked in. Keep the original recipient.
+            if [ "$GITHUB_REF" = refs/heads/tolo-ipad-27 ]; then
+              recipients+=("$GITHUB_WORKSPACE/.github/tolo-ipad-public.pem")
+            fi
             openssl cms -encrypt -binary -aes-256-cbc -in RSL.ipa -outform DER \
-              -out RSL.ipa.cms "$RUNNER_TEMP/rsl-recipient.pem"
+              -out RSL.ipa.cms "${recipients[@]}"
             rm RSL.ipa
             echo "Облачная сборка зашифрована для получателя." >> "$GITHUB_STEP_SUMMARY"
           fi
@@ -115,6 +121,7 @@ jobs:
 
       - name: Pick and start a simulator
         id: sim
+        timeout-minutes: 12
         run: |
           xcodebuild -version
           # A 393x852 phone, as in the mockup: the screenshots can then be laid
@@ -145,7 +152,7 @@ jobs:
         run: |
           cd swift
           set +e
-          xcodebuild test \
+          xcodebuild test -parallel-testing-enabled NO \
             -project RSL.xcodeproj -scheme RSL \
             -destination "id=${{ steps.sim.outputs.udid }}" \
             -derivedDataPath build \
@@ -165,7 +172,7 @@ jobs:
 
       # The same build, started on each screen in turn: for comparing with the mockup.
       - name: Screenshots
-        if: always()
+        if: always() && steps.sim.outcome == 'success'
         run: |
           udid=${{ steps.sim.outputs.udid }}
           id=io.github.dimakhk.rsl.native
@@ -185,7 +192,7 @@ jobs:
           }
           # Nothing is kept between these starts, and nothing is recorded or said.
           quiet="-nostore 1 -noaudio 1"
-          shot splash-1000 3 $quiet -splashAt 1000
+          shot splash-1030 5 $quiet -splashAt 1030
           shot start 6 $quiet
           shot gesture-dark 5 $quiet -nosplash 1 -screen gesture -seed 1 -picture dark
           shot gesture-light 5 $quiet -nosplash 1 -screen gesture -seed 1 -picture light
@@ -193,6 +200,15 @@ jobs:
           shot keys 6 $quiet -nosplash 1 -screen keys -seed 1
           shot history 5 $quiet -nosplash 1 -screen history -seed 1
           shot messages 5 $quiet -nosplash 1 -seed 1
+          pad=$(xcrun simctl list devices available | grep -E '^ +iPad' | head -n 1 | grep -oE '[0-9A-F]{8}-[0-9A-F-]{27}' || true)
+          if [ -n "$pad" ]; then
+            xcrun simctl shutdown "$udid" || true
+            udid=$pad
+            xcrun simctl bootstatus "$udid" -b
+            xcrun simctl install "$udid" "$app"
+            shot ipad-logo 6 $quiet -splashAt 1030
+            shot ipad-start 6 $quiet
+          fi
           ls -l shots
 
       - uses: actions/upload-artifact@v5

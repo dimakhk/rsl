@@ -3,16 +3,15 @@ import UIKit
 
 /* The look of the app, after the Figma mockup (393x852, iPhone 15/16).
 
-   Two colours and nothing else. Every size is mockup points times `u`, so on
+   Every size is mockup points times `u`, so on
    a 393-wide phone it is 1:1 and on any other it scales by width. Things at
    the top hang from the top safe area, things at the bottom stand on the
    bottom one. */
 
 enum Palette {
-    static let beige = Color(red: 0xEE / 255, green: 0xED / 255, blue: 0xDE / 255)
-    static let wine = Color(red: 0x82 / 255, green: 0x14 / 255, blue: 0x14 / 255)
-    static let uiBeige = UIColor(red: 0xEE / 255, green: 0xED / 255, blue: 0xDE / 255, alpha: 1)
-    static let uiWine = UIColor(red: 0x82 / 255, green: 0x14 / 255, blue: 0x14 / 255, alpha: 1)
+    static let carmine = Color(.sRGB, red: 184 / 255, green: 20 / 255, blue: 42 / 255)
+    static let graphite = Color(.sRGB, red: 18 / 255, green: 18 / 255, blue: 20 / 255)
+    static let paper = Color.white
 }
 
 struct Metrics: Equatable {
@@ -103,12 +102,24 @@ extension View {
     }
 }
 
+private struct PillTouch: EnvironmentKey {
+    static let defaultValue = false
+}
+
+extension EnvironmentValues {
+    var pillPressed: Bool {
+        get { self[PillTouch.self] }
+        set { self[PillTouch.self] = newValue }
+    }
+}
+
 /* A press: squeeze and spring back. */
 struct PressStyle: ButtonStyle {
     var depth: CGFloat = 0.12
 
     func makeBody(configuration: Configuration) -> some View {
         configuration.label
+            .environment(\.pillPressed, configuration.isPressed)
             .scaleEffect(configuration.isPressed ? 1 - depth : 1)
             .animation(Motion.press, value: configuration.isPressed)
     }

@@ -163,6 +163,7 @@ struct WheelView: View {
             ZStack {
                 ForEach(placed) { row in
                     Text(row.name)
+                        .foregroundStyle(row.selected ? Palette.carmine : Palette.graphite)
                         .font(Typeface.font(38 * u))
                         .lineLimit(1)
                         .minimumScaleFactor(0.5)             // a long name is made smaller, not cut
@@ -178,7 +179,6 @@ struct WheelView: View {
                 }
             }
             .frame(width: geo.size.width, height: geo.size.height)
-            .foregroundStyle(Palette.wine)
             .contentShape(Rectangle())
             .gesture(drag(height: geo.size.height))
         }
@@ -265,7 +265,7 @@ struct HistoryScreen: View {
     var body: some View {
         let u = m.u
         ZStack(alignment: .topLeading) {
-            Palette.beige
+            Palette.paper
 
             // «+» turns a quarter; the new chat unfolds in the wheel, then opens.
             Button(action: add) {
@@ -281,6 +281,7 @@ struct HistoryScreen: View {
             .place(x: 32 * u, y: m.top + 6 * u, width: 44 * u, height: 44 * u)
 
             Text("История")
+                .foregroundStyle(Palette.graphite)
                 .font(Typeface.font(20 * u))
                 .place(x: 80 * u, y: m.top + 12 * u, width: m.width - 160 * u, height: 32 * u)
                 .accessibilityAddTraits(.isHeader)
@@ -305,14 +306,14 @@ struct HistoryScreen: View {
             Text("Модели: SignFlow-R · SberDevices, hukenovs/slovo · S3D · ai-forever/easy_sign · CC BY-SA 4.0")
                 .golos(11, line: 15, u: u)
                 .multilineTextAlignment(.center)
-                .foregroundStyle(Palette.wine.opacity(0.5))
+                .foregroundStyle(Palette.graphite.opacity(0.65))
                 .frame(width: m.width - 48 * u)
                 .frame(maxHeight: .infinity, alignment: .bottom)
                 .padding(.bottom, m.bottom + 14 * u)
                 .offset(x: 24 * u)
                 .allowsHitTesting(false)
         }
-        .foregroundStyle(Palette.wine)
+        .foregroundStyle(Palette.carmine)
         .frame(width: m.width, height: m.height)
 
         .onAppear {

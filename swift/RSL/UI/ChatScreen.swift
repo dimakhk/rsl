@@ -8,8 +8,8 @@ import UIKit
 
 // MARK: top bar
 
-/* The bar's colour follows what is under it: burgundy on the beige screen;
-   over the camera, beige on a dark picture and black on a light one. */
+/* The bar's colour follows what is under it: carmine on the white screen;
+   over the camera, white on a dark picture and graphite on a light one. */
 struct TopBar: View {
     @ObservedObject var model: ChatModel
     @Environment(\.metrics) private var m
@@ -20,7 +20,7 @@ struct TopBar: View {
         let u = m.u
         let overCamera = model.mode == .gesture && !m.sideBySide
         let light = model.cameraReady && model.pictureIsLight
-        let color: Color = overCamera ? (light ? .black : Palette.beige) : Palette.wine
+        let color: Color = overCamera ? (light ? Palette.graphite : Palette.paper) : Palette.carmine
         ZStack(alignment: .topLeading) {
             // Icons are 24-28 wide, the button around them never less than 44.
             Button(action: model.openHistory) {
@@ -33,6 +33,7 @@ struct TopBar: View {
             .place(x: 31 * u, y: -6 * u, width: 44 * u, height: 44 * u)
 
             Text(model.title)
+                .foregroundStyle(overCamera ? color : Palette.graphite)
                 .font(Typeface.font(20 * u))
                 .lineLimit(1)
                 .frame(width: m.width - 160 * u, height: 32 * u)
@@ -84,7 +85,7 @@ struct CameraPreview: UIViewRepresentable {
 
     func makeUIView(context: Context) -> PreviewView {
         let view = PreviewView()
-        view.backgroundColor = Palette.uiWine
+        view.backgroundColor = UIColor(Palette.graphite)
         view.isUserInteractionEnabled = false
         view.previewLayer.session = camera.session
         view.previewLayer.videoGravity = .resizeAspectFill
@@ -110,14 +111,14 @@ struct CameraBlock: View {
         let shape = UnevenRoundedRectangle(topLeadingRadius: topRadius, bottomLeadingRadius: bottomRadius,
                                            bottomTrailingRadius: bottomRadius, topTrailingRadius: topRadius)
         ZStack(alignment: .top) {
-            // A soft burgundy light under the camera's rounded edge while
+            // A soft carmine light under the camera's rounded edge while
             // someone is in the frame. Only its opacity breathes.
-            shape.fill(Palette.wine)
-                .shadow(color: Palette.wine.opacity(0.7), radius: 13 * u, y: 6 * u)
+            shape.fill(Palette.carmine)
+                .shadow(color: Palette.carmine.opacity(0.7), radius: 13 * u, y: 6 * u)
                 .opacity(model.glow ? (pulse ? 1 : 0.35) : 0)
 
             ZStack(alignment: .bottomTrailing) {
-                Palette.wine
+                Palette.graphite
                 CameraPreview(camera: model.capture.camera)
                     .opacity(model.cameraReady ? 1 : 0)
                     .animation(.easeInOut(duration: 0.35), value: model.cameraReady)
@@ -129,12 +130,12 @@ struct CameraBlock: View {
                 // on every change and come to rest looking the same.
                 Button(action: model.flipCamera) {
                     IconView(icon: Icons.spin, width: 26 * u)
-                        .foregroundStyle(Palette.beige)
+                        .foregroundStyle(Palette.paper)
                         .rotationEffect(.degrees(Double(model.cameraTurns) * 180))
                         .animation(Motion.pick(.spring(response: 0.55, dampingFraction: 0.7), reduce: reduce),
                                    value: model.cameraTurns)
                         .frame(width: 44 * u, height: 44 * u)
-                        .background(Circle().fill(Palette.wine.opacity(0.78)))
+                        .background(Circle().fill(Palette.carmine.opacity(0.78)))
                         .contentShape(Circle())
                 }
                 .buttonStyle(PressStyle())
@@ -234,8 +235,8 @@ struct BubbleRow: View {
             .padding(.horizontal, 20 * u)
             .padding(.vertical, 7.5 * u)
             .frame(minHeight: 40 * u)
-            .foregroundStyle(Palette.beige)
-            .background(BubbleShape(tailOnRight: right, u: u).fill(Palette.wine))
+            .foregroundStyle(Palette.paper)
+            .background(BubbleShape(tailOnRight: right, u: u).fill(right ? Palette.carmine : Palette.graphite))
             .frame(maxWidth: m.isPad ? min(m.width * 0.78, 560) : 295 * u,
                    alignment: right ? .trailing : .leading)
             if !right { Spacer(minLength: 0) }

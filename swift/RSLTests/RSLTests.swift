@@ -1,3 +1,4 @@
+import UIKit
 import CoreVideo
 import SwiftUI
 import XCTest
@@ -349,6 +350,22 @@ final class DrawingTests: XCTestCase {
         XCTAssertNil(Icons.logoAccess.parts[0].stroke)                  // a filled shape
         XCTAssertFalse(Icons.logoAccess.parts[0].path.isEmpty)
         XCTAssertEqual(Icons.close.parts[0].stroke ?? 0, 2.33333, accuracy: 0.0001)
+    }
+
+    func testToloFocusAndWordmark() {
+        for ms in [0.0, 60, 285, 337, 562, 1005] {
+            XCTAssertEqual(ToloMotion.blink(ms), 0)
+        }
+        for ms in [155.0, 430] { XCTAssertEqual(ToloMotion.blink(ms), 1) }
+        for letter in 0..<4 {
+            let start = 275.0 + 108.0 * Double(letter)
+            XCTAssertEqual(ToloMotion.remaining(start, letter: letter), 1)
+            XCTAssertEqual(ToloMotion.remaining(start + 406, letter: letter), 0)
+            XCTAssertNotNil(UIImage(named: "ToloLetter\(letter + 1)"))
+        }
+        for asset in ["Hand", "Palm", "CornerLeading", "CornerTrailing", "Wordmark"] {
+            XCTAssertNotNil(UIImage(named: "Tolo" + asset))
+        }
     }
 
     func testSpringSettlesOnItsTarget() {

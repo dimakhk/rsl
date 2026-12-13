@@ -34,7 +34,7 @@ targets:
       path: RSL/Info.plist
       properties:
         CFBundleVersion: "$(CURRENT_PROJECT_VERSION)"
-        CFBundleDisplayName: РЖЯ
+        CFBundleDisplayName: ТОЛО
         CFBundleDevelopmentRegion: ru
         CFBundleAllowMixedLocalizations: true
         ITSAppUsesNonExemptEncryption: false

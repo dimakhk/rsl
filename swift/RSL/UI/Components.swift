@@ -46,7 +46,7 @@ struct MicIcon: View, Animatable {
     }
 }
 
-/* A pill has two faces - burgundy on beige, beige on burgundy (over the wave)
+/* A pill has two faces - carmine on white, white on carmine (over the wave)
    - and two states. Everything is there at once; `active` and `onWave` only
    set opacities and one scale, each on its own spring. */
 struct PillView<IconContent: View>: View {
@@ -57,47 +57,35 @@ struct PillView<IconContent: View>: View {
 
     @Environment(\.metrics) private var m
     @Environment(\.accessibilityReduceMotion) private var reduce
+    @Environment(\.pillPressed) private var pressed
     @State private var breath = false
 
     var body: some View {
         let u = m.u
-        let a: CGFloat = active ? 1 : 0
+        let a: CGFloat = active || pressed ? 1 : 0
         let w: CGFloat = onWave ? 1 : 0
-        let light = a + w - 2 * a * w            // beige icon: on a burgundy fill, or on the wave while not filled
         let size = CGSize(width: 88 * u, height: 60 * u)
         ZStack {
-            Capsule().strokeBorder(Palette.wine, lineWidth: 5 * u)
-                .frame(width: size.width, height: size.height)
+            Capsule().fill(Palette.paper)
+            icon.foregroundStyle(Palette.carmine)
+            ZStack {
+                Palette.carmine
+                icon.foregroundStyle(Palette.paper)
+            }
+            .mask {
+                Circle().frame(width: 112 * u, height: 112 * u)
+                    .scaleEffect(reduce ? 1 : max(0.001, a))
+                    .opacity(reduce ? a : 1)
+            }
+            Capsule().strokeBorder(Palette.carmine, lineWidth: 5 * u)
                 .opacity(1 - w)
-            Capsule().strokeBorder(Palette.beige, lineWidth: 5 * u)
-                .frame(width: size.width, height: size.height)
-                .opacity(w * (1 - a))
-            icon.foregroundStyle(Palette.wine).opacity(1 - light)
-            icon.foregroundStyle(Palette.beige).opacity(light)
+            Capsule().strokeBorder(Palette.paper, lineWidth: 5 * u)
+                .opacity(w)
         }
         .frame(width: size.width, height: size.height)
-        .background {
-            // The fill spreads from the centre: a disc that outgrows the pill.
-            // (Never scaled to exactly nothing: a zero scale cannot be drawn.)
-            Circle().fill(Palette.wine)
-                .frame(width: 112 * u, height: 112 * u)
-                .scaleEffect(max(a, 0.001))
-                .opacity(a == 0 ? 0 : 1 - w)
-        }
-        .background {
-            // Over the wave the active pill is drawn as in the mockup: its
-            // 5-wide ring stays burgundy - so it melts into the wave - and
-            // the beige fill sits inside it.
-            Circle().fill(Palette.beige)
-                .frame(width: 112 * u, height: 112 * u)
-                .scaleEffect(max(a, 0.001))
-                .opacity(a == 0 ? 0 : w)
-                .frame(width: 78 * u, height: 50 * u)
-                .clipShape(RoundedRectangle(cornerRadius: 25 * u))
-        }
         .clipShape(Capsule())
         .contentShape(Capsule())
-        .animation(Motion.pick(.spring(response: 0.38, dampingFraction: 0.8), reduce: reduce), value: active)
+        .animation(Motion.pick(.spring(response: 0.38, dampingFraction: 1), reduce: reduce), value: a)
         .animation(Motion.pick(Motion.screen, reduce: reduce), value: onWave)
         .scaleEffect(breath ? 1.03 : 1)
         .onChange(of: breathing) { _, on in
@@ -132,7 +120,7 @@ struct WaveCrest: Shape {
     }
 }
 
-/* The burgundy panel of the voice screen. Its edge floats sideways at an
+/* The carmine panel of the voice screen. Its edge floats sideways at an
    even pace - one wave in 5 seconds - and keeps its height.
 
    Drawn frame by frame from the clock: a looping animation started once
@@ -149,10 +137,10 @@ struct WaveView: View {
             let t = context.date.timeIntervalSinceReferenceDate
             let phase = !live || reduce ? 0 : CGFloat(t / 5).truncatingRemainder(dividingBy: 1)
             ZStack(alignment: .topLeading) {
-                Rectangle().fill(Palette.wine)
+                Rectangle().fill(Palette.carmine)
                     .padding(.top, 23 * u)
                 WaveCrest(phase: -phase)
-                    .fill(Palette.wine)
+                    .fill(Palette.carmine)
                     .frame(width: m.width, height: 24 * u)
             }
         }

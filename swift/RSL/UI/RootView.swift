@@ -78,8 +78,8 @@ struct RootView: View {
         return (windows.first { $0.isKeyWindow } ?? windows.first)?.safeAreaInsets
     }
 
-    /* The system's clock and battery: light over burgundy (the splash) and
-       over a dark camera picture, dark over beige and over a light picture. */
+    /* The system's clock and battery: light over carmine (the splash) and
+       over a dark camera picture, dark over white and over a light picture. */
     private func lightStatusBar(sideBySide: Bool) -> Bool {
         if !model.splashDone { return true }
         if model.historyOpen || model.mode != .gesture || sideBySide { return false }
@@ -120,7 +120,7 @@ struct RootView: View {
             let safeSize = CGSize(width: max(1, size.width - left - right), height: size.height)
             let m = Metrics(size: safeSize, safeTop: top, safeBottom: bottom, isPad: isPad)
             ZStack {
-                Palette.beige
+                Palette.paper
                 KeyboardGuide { [keyboard] height in keyboard.guide(height: height) }
                 PhoneView(model: model, keyboard: keyboard)
                     .frame(width: m.width, height: m.height)
@@ -215,7 +215,7 @@ struct PhoneView: View {
             }
         }
         .frame(width: m.width, height: m.height, alignment: .topLeading)
-        .background(Palette.beige)
+        .background(Palette.paper)
         .animation(Motion.pick(Motion.screen, reduce: reduce), value: model.historyOpen)
     }
 
@@ -249,7 +249,7 @@ struct PhoneView: View {
                     Text(PhoneView.intro)
                         .golos(20, line: 25, u: u)
                         .multilineTextAlignment(.center)
-                        .foregroundStyle(Palette.wine.opacity(0.76))
+                        .foregroundStyle(Palette.graphite.opacity(0.76))
                         .frame(width: 358 * u)
                         .fixedSize(horizontal: false, vertical: true)
                         .transition(reduce ? AnyTransition.opacity : AnyTransition.asymmetric(
@@ -358,7 +358,7 @@ struct DebugBox: View {
         .foregroundStyle(.white)
         .padding(6)
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
-        .background(RoundedRectangle(cornerRadius: 10).fill(Color.black.opacity(0.72)))
+        .background(RoundedRectangle(cornerRadius: 10).fill(Palette.graphite.opacity(0.72)))
         .onReceive(clock) { _ in
             model.capture.debug { info = $0 }
         }
